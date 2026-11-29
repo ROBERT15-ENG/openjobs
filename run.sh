@@ -1,12 +1,21 @@
 #!/bin/bash
-# JobSeek - Quick Start Script
-# Usage: ./run_jobseek.sh
+# OpenJobs API — development or Gunicorn production server
+set -euo pipefail
+cd "$(dirname "$0")"
 
-echo "Starting JobSeek Server..."
+if ! python3 -c "import flask" 2>/dev/null; then
+  pip install -r requirements.txt
+fi
 
-# Check and install dependencies if needed
-pip install flask flask-limiter flask-cors requests werkzeug ezdxf fpdf 2>/dev/null
+export SQLITE_PATH="${SQLITE_PATH:-jobs.db}"
 
-# Start the server
-cd "$(dirname "$0")/api"
-python3 server.py
+if [[ "${USE_GUNICORN:-}" == "1" || "${FLASK_ENV:-}" == "production" ]]; then
+  WORKERS="${GUNICORN_WORKERS:-1}"
+  PORT="${PORT:-5700}"
+  echo "Starting Gunicorn (${WORKERS} worker(s)) on :${PORT}, SQLite at ${SQLITE_PATH}"
+  exec gunicorn -w "$WORKERS" -b "0.0.0.0:${PORT}" --chdir api --timeout 120 server:app
+fi
+
+echo "Starting Flask dev server on :${PORT:-5700}"
+cd api
+exec python3 server.py

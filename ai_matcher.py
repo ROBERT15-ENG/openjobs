@@ -16,8 +16,12 @@ import os
 import sqlite3
 from typing import Dict, List, Optional
 
-# DB path
-DB_PATH = '/Users/agentx/.openclaw/workspace/spyder-trader/jobseek/jobs.db'
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'api'))
+from db import connect, resolve_sqlite_path
+
+DB_PATH = resolve_sqlite_path()
 
 # Only load these when AI is actually needed
 AI_ENABLED = os.environ.get('JOBSEEK_AI_ENABLED', 'true').lower() == 'true'
@@ -34,7 +38,7 @@ def track_ai_usage(endpoint: str, prompt: str, response: str, model: str):
         prompt_tokens = len(prompt) // 4
         response_tokens = len(response) // 4
         total_tokens = prompt_tokens + response_tokens
-        conn = sqlite3.connect(DB_PATH)
+        conn = connect(DB_PATH)
         conn.execute("INSERT INTO ai_usage (endpoint, tokens_used, model) VALUES (?, ?, ?)",
                     (endpoint, total_tokens, model))
         conn.commit()

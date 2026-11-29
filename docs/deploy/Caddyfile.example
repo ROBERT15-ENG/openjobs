@@ -1,0 +1,24 @@
+# Example Caddy v2 config for OpenJobs on one DigitalOcean Droplet.
+# Adjust site blocks for staging-only vs production cutover.
+
+{
+	email ops@openjobs.com.au
+}
+
+# ── Staging (current) ─────────────────────────────────────────────────────────
+staging.openjobs.com.au {
+	reverse_proxy 127.0.0.1:3000
+}
+
+api.staging.openjobs.com.au {
+	reverse_proxy 127.0.0.1:5700
+}
+
+# ── Production (enable when apex DNS is ready) ────────────────────────────────
+openjobs.com.au, www.openjobs.com.au {
+	reverse_proxy 127.0.0.1:3000
+}
+
+api.openjobs.com.au {
+	reverse_proxy 127.0.0.1:5700
+}

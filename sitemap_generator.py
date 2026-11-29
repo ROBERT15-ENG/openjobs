@@ -7,9 +7,13 @@ import os
 import sqlite3
 from datetime import datetime
 
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'api'))
+from db import connect, resolve_sqlite_path
+
 SITE_URL = os.environ.get('APP_URL', 'https://openjobs.com.au').rstrip('/')
-DB_PATH  = os.environ.get('DATABASE_URL',
-           os.path.join(os.path.dirname(__file__), 'jobs.db'))
+DB_PATH = resolve_sqlite_path()
 
 # ── XML helpers ────────────────────────────────────────────────────────────────
 
@@ -64,7 +68,7 @@ def _make_slug(title, job_id):
 
 def generate_jobs_sitemap(limit=5000):
     try:
-        con = sqlite3.connect(DB_PATH)
+        con = connect(DB_PATH)
         con.row_factory = sqlite3.Row
         rows = con.execute("""
             SELECT id, title, company, location, created_at, is_featured
