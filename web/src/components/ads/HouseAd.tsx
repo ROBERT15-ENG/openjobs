@@ -11,7 +11,6 @@ export default function HouseAd({ variant }: { variant: Variant }) {
       role="complementary"
       aria-labelledby={`house-ad-title-${variant}`}
     >
-      <p className="ad-label">Sponsored</p>
       <div className="house-ad-body">
         <p className="house-ad-kicker">Openjobs Pro</p>
         <h3 id={`house-ad-title-${variant}`} className="house-ad-title">
