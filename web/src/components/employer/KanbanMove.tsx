@@ -1,31 +1,24 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { KANBAN_STAGES, type KanbanStage } from "@/lib/types";
+import { EMPLOYER_STAGES, stageLabel, type EmployerStage } from "@/lib/application-stages";
 
 export default function KanbanMove({
-  jobId,
-  applicationId,
   current,
+  onMove,
 }: {
   jobId: number;
   applicationId: number;
-  current: KanbanStage;
+  current: EmployerStage;
+  onMove: (stage: string) => void;
 }) {
-  const router = useRouter();
   const [busy, setBusy] = useState(false);
 
-  async function move(stage: string) {
+  function move(stage: string) {
     if (!stage || stage === current) return;
     setBusy(true);
     try {
-      const res = await fetch(`/api/proxy/kanban/${jobId}/move`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ application_id: applicationId, stage }),
-      });
-      if (res.ok) router.refresh();
+      onMove(stage);
     } finally {
       setBusy(false);
     }
@@ -40,9 +33,9 @@ export default function KanbanMove({
       aria-label="Move to stage"
     >
       <option value="">Move…</option>
-      {KANBAN_STAGES.filter((s) => s !== current).map((s) => (
+      {EMPLOYER_STAGES.filter((s) => s !== current).map((s) => (
         <option key={s} value={s}>
-          {s.charAt(0).toUpperCase() + s.slice(1)}
+          {stageLabel(s)}
         </option>
       ))}
     </select>

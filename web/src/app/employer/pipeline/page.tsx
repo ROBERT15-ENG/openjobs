@@ -1,11 +1,16 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import KanbanMove from "@/components/employer/KanbanMove";
+import dynamic from "next/dynamic";
+
+const KanbanBoardView = dynamic(
+  () => import("@/components/employer/KanbanBoard"),
+  { loading: () => <p className="page-sub">Loading pipeline…</p> },
+);
 import PipelineJobSelect from "@/components/employer/PipelineJobSelect";
+import { EMPLOYER_STAGES } from "@/lib/application-stages";
 import { getEmployerDashboard, getKanban } from "@/lib/employer-api";
 import { getToken } from "@/lib/session";
-import { timeAgo } from "@/lib/format";
-import { KANBAN_STAGES } from "@/lib/types";
+import type { KanbanBoard as KanbanBoardData } from "@/lib/types";
 
 export const metadata: Metadata = { title: "Pipeline" };
 
@@ -42,13 +47,22 @@ export default async function PipelinePage({
 
   const requested = Number(Array.isArray(sp.job) ? sp.job[0] : sp.job);
   const jobId = jobs.some((j) => j.id === requested) ? requested : jobs[0].id;
-  const board = await getKanban(token!, jobId);
+  const kanban = await getKanban(token!, jobId);
+  const emptyBoard = EMPLOYER_STAGES.reduce((acc, s) => {
+    acc[s] = [];
+    return acc;
+  }, {} as KanbanBoardData);
+  const board: KanbanBoardData = kanban?.board ?? emptyBoard;
+  const stageCounts = kanban?.stage_counts ?? {};
+  const hasMore = kanban?.has_more ?? {};
+  const kanbanLimit = kanban?.limit ?? 25;
 
   return (
     <>
       <h1 className="page-title">Pipeline</h1>
       <p className="page-sub">
-        Move candidates between stages with the Move menu on each card.
+        Drag cards between columns or use Move on mobile. Optional emails when
+        moving to Interview or Rejected.
       </p>
 
       <div className="pipeline-bar">
@@ -61,37 +75,13 @@ export default async function PipelinePage({
         />
       </div>
 
-      <div className="kanban-board">
-        {KANBAN_STAGES.map((stage) => {
-          const cards = board?.[stage] ?? [];
-          return (
-            <div key={stage} className="kanban-col">
-              <div className="kanban-col-head">
-                <span className={`kanban-dot dot-${stage}`} />
-                {stage}
-                <span className="kanban-count">{cards.length}</span>
-              </div>
-              {cards.map((card) => (
-                <div key={card.id} className="kanban-card">
-                  <div className="kanban-name">{card.applicant_name}</div>
-                  <div className="kanban-email">{card.applicant_email}</div>
-                  <div className="kanban-foot">
-                    <span>{timeAgo(card.applied_at)}</span>
-                    {card.ats_score != null && (
-                      <span className="kanban-ats">{card.ats_score}%</span>
-                    )}
-                    <KanbanMove
-                      jobId={jobId}
-                      applicationId={card.id}
-                      current={stage}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          );
-        })}
-      </div>
+      <KanbanBoardView
+        jobId={jobId}
+        board={board}
+        stageCounts={stageCounts}
+        hasMore={hasMore}
+        limit={kanbanLimit}
+      />
     </>
   );
 }

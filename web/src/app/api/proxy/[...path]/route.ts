@@ -7,9 +7,29 @@ import { getToken } from "@/lib/session";
  *  from the httpOnly cookie. Only allowlisted method+path pairs forward —
  *  this must not become an open proxy. */
 const ALLOW: Record<string, RegExp[]> = {
-  POST: [/^jobs$/, /^jobs\/\d+\/feature$/, /^kanban\/\d+\/move$/],
-  PATCH: [/^jobs\/\d+$/, /^applications\/\d+$/, /^user\/profile$/],
-  PUT: [/^employer\/calendly$/],
+  GET: [
+    /^notifications\/unread-count$/,
+    /^notifications$/,
+    /^employer\/applications$/,
+    /^employer\/applications\/export$/,
+    /^kanban\/\d+$/,
+  ],
+  POST: [
+    /^jobs$/,
+    /^jobs\/\d+\/feature$/,
+    /^kanban\/\d+\/move$/,
+    /^notifications\/read-all$/,
+    /^employer\/applications\/bulk-status$/,
+    /^employer\/applications\/mark-seen$/,
+    /^apply\/\d+$/,
+  ],
+  PATCH: [
+    /^jobs\/\d+$/,
+    /^applications\/\d+$/,
+    /^user\/profile$/,
+    /^notifications\/\d+\/read$/,
+  ],
+  PUT: [/^employer\/calendly$/, /^jobs\/\d+\/screening-questions$/],
   DELETE: [/^jobs\/\d+$/],
 };
 
@@ -37,17 +57,36 @@ async function forward(
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",
       },
-      body: req.method === "DELETE" ? undefined : await req.text(),
+      body:
+        req.method === "GET" || req.method === "DELETE"
+          ? undefined
+          : await req.text(),
     });
   } catch {
     return NextResponse.json({ error: "API unreachable" }, { status: 502 });
   }
 
+  if (joined === "employer/applications/export") {
+    const blob = await res.blob();
+    return new NextResponse(blob, {
+      status: res.status,
+      headers: {
+        "Content-Type": res.headers.get("Content-Type") ?? "text/csv",
+        "Content-Disposition":
+          res.headers.get("Content-Disposition") ??
+          'attachment; filename="applications.csv"',
+      },
+    });
+  }
   const data = await res.json().catch(() => ({}));
   return NextResponse.json(data, { status: res.status });
 }
 
 type Ctx = { params: Promise<{ path: string[] }> };
+
+export async function GET(req: Request, { params }: Ctx) {
+  return forward(req, params);
+}
 
 export async function POST(req: Request, { params }: Ctx) {
   return forward(req, params);

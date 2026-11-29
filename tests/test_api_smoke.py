@@ -71,6 +71,139 @@ class ApiSmokeTests(unittest.TestCase):
                 resp = robots_txt.get_robots_txt()
             self.assertIn(b'Allow: /', resp.get_data())
 
+    @unittest.mock.patch('server.notify_employer_new_application')
+    def test_quick_apply_calls_employer_notify(self, notify):
+        import datetime
+        import jwt
+        import server as server_mod
+        from db import connect
+
+        con = connect(os.environ['SQLITE_PATH'])
+        now = datetime.datetime.now().isoformat()
+        con.execute(
+            "INSERT INTO users (name, email, password_hash, role, email_confirmed) VALUES (?, ?, ?, ?, 1)",
+            ('Employer One', 'emp-smoke@example.com', 'x', 'employer'),
+        )
+        con.execute(
+            "INSERT INTO users (name, email, password_hash, role, email_confirmed) VALUES (?, ?, ?, ?, 1)",
+            ('Seeker', 'seek-smoke@example.com', 'x', 'user'),
+        )
+        emp_id = con.execute("SELECT id FROM users WHERE email='emp-smoke@example.com'").fetchone()[0]
+        seeker_id = con.execute("SELECT id FROM users WHERE email='seek-smoke@example.com'").fetchone()[0]
+        con.execute(
+            """INSERT INTO jobs (title, company, location, description, employer_id, is_active, created_at)
+               VALUES (?, ?, ?, ?, ?, 1, ?)""",
+            ('Role', 'Co', 'Sydney', 'Desc', emp_id, now),
+        )
+        job_id = con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        con.commit()
+        con.close()
+
+        token = jwt.encode(
+            {'user_id': seeker_id, 'role': 'user', 'email': 'seek-smoke@example.com'},
+            server_mod.JWT_SECRET,
+            algorithm='HS256',
+        )
+        r = self.client.post(
+            f'/api/apply/{job_id}',
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        self.assertEqual(r.status_code, 200)
+        notify.assert_called_once()
+
+    def test_notifications_unread_and_mark_read(self):
+        import datetime
+        import jwt
+        import server as server_mod
+        from db import connect
+
+        con = connect(os.environ['SQLITE_PATH'])
+        con.execute(
+            "INSERT INTO users (name, email, role, password_hash) VALUES ('Emp N', 'emp-notif@test.com', 'employer', 'x')"
+        )
+        emp_id = con.execute("SELECT id FROM users WHERE email='emp-notif@test.com'").fetchone()[0]
+        now = datetime.datetime.now().isoformat()
+        con.execute(
+            "INSERT INTO notifications (user_id, kind, title, body, created_at) VALUES (?, 'application', 'Hi', 'Body', ?)",
+            (emp_id, now),
+        )
+        con.commit()
+        con.close()
+
+        token = jwt.encode(
+            {'user_id': emp_id, 'role': 'employer', 'email': 'emp-notif@test.com', 'employer_id': emp_id},
+            server_mod.JWT_SECRET,
+            algorithm='HS256',
+        )
+        headers = {'Authorization': f'Bearer {token}'}
+        self.assertEqual(
+            self.client.get('/api/notifications/unread-count', headers=headers).get_json()['unread'],
+            1,
+        )
+        nid = self.client.get('/api/notifications', headers=headers).get_json()['notifications'][0]['id']
+        self.client.patch(f'/api/notifications/{nid}/read', headers=headers)
+        self.assertEqual(
+            self.client.get('/api/notifications/unread-count', headers=headers).get_json()['unread'],
+            0,
+        )
+
+    def test_employer_applications_filters_and_notes(self):
+        import datetime
+        import jwt
+        import server as server_mod
+        from db import connect
+
+        con = connect(os.environ['SQLITE_PATH'])
+        now = datetime.datetime.now().isoformat()
+        con.execute(
+            "INSERT INTO users (name, email, password_hash, role, email_confirmed) "
+            "VALUES ('Emp Apps', 'emp-apps@test.com', 'x', 'employer', 1)"
+        )
+        con.execute(
+            "INSERT INTO users (name, email, password_hash, role, email_confirmed, visa_status) "
+            "VALUES ('Seek One', 'seek1@test.com', 'x', 'user', 1, 'needs_sponsorship')"
+        )
+        emp_id = con.execute("SELECT id FROM users WHERE email='emp-apps@test.com'").fetchone()[0]
+        seek_id = con.execute("SELECT id FROM users WHERE email='seek1@test.com'").fetchone()[0]
+        con.execute(
+            """INSERT INTO jobs (title, company, location, description, employer_id, is_active, created_at)
+               VALUES (?, ?, ?, ?, ?, 1, ?)""",
+            ('Dev', 'Co', 'Nairobi', 'x', emp_id, now),
+        )
+        job_id = con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        con.execute(
+            """INSERT INTO applications (user_id, job_id, status, applied_at)
+               VALUES (?, ?, 'pending', ?)""",
+            (seek_id, job_id, now),
+        )
+        app_id = con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        con.commit()
+        con.close()
+
+        token = jwt.encode(
+            {
+                'user_id': emp_id,
+                'role': 'employer',
+                'email': 'emp-apps@test.com',
+                'employer_id': emp_id,
+            },
+            server_mod.JWT_SECRET,
+            algorithm='HS256',
+        )
+        headers = {'Authorization': f'Bearer {token}'}
+        body = self.client.get('/api/employer/applications?visa_needed=1', headers=headers).get_json()
+        self.assertEqual(len(body['applications']), 1)
+        self.assertTrue(body['applications'][0]['is_new'])
+        self.assertIn('stage_counts', body)
+
+        patch = self.client.patch(
+            f'/api/applications/{app_id}',
+            headers=headers,
+            json={'employer_notes': 'Strong CV', 'employer_rating': 4, 'mark_seen': True},
+        )
+        self.assertEqual(patch.status_code, 200)
+        self.assertEqual(patch.get_json()['application']['employer_rating'], 4)
+
     def test_robots_block_staging(self):
         with unittest.mock.patch.dict(os.environ, {'FLASK_ENV': 'staging'}, clear=False):
             from importlib import reload

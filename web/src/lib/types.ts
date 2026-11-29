@@ -7,6 +7,7 @@ export type Job = {
   salary_min: number | null;
   salary_max: number | null;
   salary_currency: string | null;
+  salary_period?: string | null;
   description: string;
   category: string | null;
   work_type: string | null;
@@ -18,8 +19,13 @@ export type Job = {
   views?: number;
   view_count?: number;
   is_featured: number;
+  featured_until?: string | null;
+  featured_active?: boolean;
+  visa_sponsorship?: string | null;
+  apply_url?: string | null;
   application_count: number;
   company_rating: number;
+  screening_questions?: ScreeningQuestion[];
 };
 
 export type Pagination = {
@@ -44,6 +50,10 @@ export type SessionUser = {
   phone?: string | null;
   company?: string | null;
   preferred_location?: string | null;
+  country?: string | null;
+  employer_country?: string | null;
+  county?: string | null;
+  timezone?: string | null;
   created_at?: string;
 };
 
@@ -80,35 +90,87 @@ export type EmployerApplication = {
   user_id: number | null;
   job_id: number;
   status: string;
+  stage?: string;
   applied_at: string;
   cover_letter?: string | null;
   cv_link?: string | null;
-  ats_score?: number | null;
+  employer_notes?: string | null;
+  employer_rating?: number | null;
+  seen_by_employer_at?: string | null;
+  is_new?: boolean;
   job_title: string;
   company: string;
   applicant_name: string | null;
   applicant_email: string | null;
+  applied_at_local?: string | null;
+  visa_status?: string | null;
+  visa_needs_sponsorship?: boolean;
+  preferred_location?: string | null;
+  county?: string | null;
 };
 
-export const KANBAN_STAGES = [
-  "applied",
-  "screening",
-  "interview",
-  "offer",
-  "hired",
-  "rejected",
-] as const;
+export type ScreeningQuestion = {
+  id: number;
+  job_id: number;
+  sort_order: number;
+  prompt: string;
+  kind: "yes_no" | "choice";
+  choices: string[];
+};
 
-export type KanbanStage = (typeof KANBAN_STAGES)[number];
+export type ListPagination = {
+  page: number;
+  limit: number;
+  total: number;
+  pages: number;
+};
+
+export type EmployerApplicationsResponse = {
+  applications: EmployerApplication[];
+  stage_counts: Record<string, number>;
+  jobs: { id: number; title: string }[];
+  pagination: ListPagination;
+  matching_total: number;
+  screening_questions?: ScreeningQuestion[];
+  employer_timezone?: string;
+};
+
+export type KanbanResponse = {
+  board: KanbanBoard;
+  stage_counts: Record<string, number>;
+  has_more: Record<string, boolean>;
+  limit: number;
+};
+
+export {
+  EMPLOYER_STAGES as KANBAN_STAGES,
+  type EmployerStage as KanbanStage,
+} from "@/lib/application-stages";
+
+import type { EmployerStage } from "@/lib/application-stages";
 
 export type KanbanCard = {
   id: number;
   status: string;
+  stage?: string;
   applied_at: string;
-  ats_score: number | null;
   cover_letter: string | null;
   applicant_name: string;
   applicant_email: string;
+  employer_notes?: string | null;
+  employer_rating?: number | null;
+  is_new?: boolean;
 };
 
-export type KanbanBoard = Record<KanbanStage, KanbanCard[]>;
+export type KanbanBoard = Record<EmployerStage, KanbanCard[]>;
+
+export type AppNotification = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string | null;
+  link_url: string | null;
+  application_id: number | null;
+  read_at: string | null;
+  created_at: string;
+};

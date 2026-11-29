@@ -17,7 +17,10 @@ export default async function PostJobPage() {
         🧪 Free while OpenJobs is in beta — paid placement plans are coming
         later.
       </p>
-      <JobForm defaultCompany={user?.company ?? ""} />
+      <JobForm
+        defaultCompany={user?.company ?? ""}
+        employerCountry={user?.employer_country ?? user?.country ?? "AU"}
+      />
     </>
   );
 }
