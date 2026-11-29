@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import SaveButton from "@/components/SaveButton";
+import QuickApplyForm from "@/components/jobs/QuickApplyForm";
+import type { ScreeningQuestion } from "@/lib/types";
 import JsonLd from "@/components/JsonLd";
 import { jobPostingJsonLd } from "@/lib/jsonld";
 import { isJobFeatured } from "@/lib/job-featured";
@@ -123,7 +125,9 @@ export default async function JobPage({ params }: { params: Params }) {
               Apply for this role
             </a>
             {user ? (
-              <SaveButton jobId={job.id} initialSaved={saved} />
+              <>
+                <SaveButton jobId={job.id} initialSaved={saved} />
+              </>
             ) : (
               <Link className="btn btn-ghost" href="/login">
                 Log in to apply
@@ -133,6 +137,13 @@ export default async function JobPage({ params }: { params: Params }) {
         )}
         {salary && <span className="job-salary">{salary}</span>}
       </div>
+
+      {user && onSiteApply && (
+        <QuickApplyForm
+          jobId={job.id}
+          questions={(job.screening_questions ?? []) as ScreeningQuestion[]}
+        />
+      )}
 
       <div className="detail-card">
         <div className="detail-meta">

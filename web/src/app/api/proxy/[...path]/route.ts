@@ -11,6 +11,8 @@ const ALLOW: Record<string, RegExp[]> = {
     /^notifications\/unread-count$/,
     /^notifications$/,
     /^employer\/applications$/,
+    /^employer\/applications\/export$/,
+    /^kanban\/\d+$/,
   ],
   POST: [
     /^jobs$/,
@@ -19,6 +21,7 @@ const ALLOW: Record<string, RegExp[]> = {
     /^notifications\/read-all$/,
     /^employer\/applications\/bulk-status$/,
     /^employer\/applications\/mark-seen$/,
+    /^apply\/\d+$/,
   ],
   PATCH: [
     /^jobs\/\d+$/,
@@ -26,7 +29,7 @@ const ALLOW: Record<string, RegExp[]> = {
     /^user\/profile$/,
     /^notifications\/\d+\/read$/,
   ],
-  PUT: [/^employer\/calendly$/],
+  PUT: [/^employer\/calendly$/, /^jobs\/\d+\/screening-questions$/],
   DELETE: [/^jobs\/\d+$/],
 };
 
@@ -63,6 +66,18 @@ async function forward(
     return NextResponse.json({ error: "API unreachable" }, { status: 502 });
   }
 
+  if (joined === "employer/applications/export") {
+    const blob = await res.blob();
+    return new NextResponse(blob, {
+      status: res.status,
+      headers: {
+        "Content-Type": res.headers.get("Content-Type") ?? "text/csv",
+        "Content-Disposition":
+          res.headers.get("Content-Disposition") ??
+          'attachment; filename="applications.csv"',
+      },
+    });
+  }
   const data = await res.json().catch(() => ({}));
   return NextResponse.json(data, { status: res.status });
 }

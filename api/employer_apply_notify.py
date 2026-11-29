@@ -96,3 +96,19 @@ def notify_employer_new_application(db, *, job: dict, application_id: int, appli
             print(f"[apply] employer notification failed: {result.get('error')}")
     except Exception as e:
         print(f"[apply] employer notification error: {e}")
+
+    try:
+        from notification_channels import queue_sms_or_whatsapp
+
+        emp_phone = db.execute(
+            "SELECT phone FROM users WHERE id = ?",
+            (job['employer_id'],),
+        ).fetchone()
+        phone = emp_phone['phone'] if emp_phone else None
+        queue_sms_or_whatsapp(
+            phone,
+            f"New application: {applicant_name} for {job['title']}",
+            channel="sms",
+        )
+    except Exception as e:
+        print(f"[apply] optional SMS hook error: {e}")

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   EMPLOYER_STAGES,
   normalizeStage,
@@ -19,12 +19,21 @@ export default function KanbanBoard({
   jobId,
   board,
   stageCounts,
+  hasMore,
+  limit,
 }: {
   jobId: number;
   board: Board;
   stageCounts: Record<string, number>;
+  hasMore: Record<string, boolean>;
+  limit: number;
 }) {
   const router = useRouter();
+  const [localBoard, setLocalBoard] = useState(board);
+  const [loadingStage, setLoadingStage] = useState<string | null>(null);
+  useEffect(() => {
+    setLocalBoard(board);
+  }, [board]);
   const [dragId, setDragId] = useState<number | null>(null);
   const [pending, setPending] = useState<{
     card: KanbanCard;
@@ -61,12 +70,34 @@ export default function KanbanBoard({
     if (dragId == null) return;
     let card: KanbanCard | undefined;
     for (const st of EMPLOYER_STAGES) {
-      card = board[st]?.find((c) => c.id === dragId);
+      card = localBoard[st]?.find((c) => c.id === dragId);
       if (card) break;
     }
     setDragId(null);
     if (!card) return;
     requestMove(card, stage);
+  }
+
+  async function loadMore(stage: EmployerStage) {
+    setLoadingStage(stage);
+    try {
+      const offsets: Record<string, number> = {};
+      for (const st of EMPLOYER_STAGES) {
+        offsets[st] = localBoard[st]?.length ?? 0;
+      }
+      const res = await fetch(
+        `/api/proxy/kanban/${jobId}?limit=${limit}&offsets=${encodeURIComponent(JSON.stringify(offsets))}`,
+      );
+      const data = await res.json();
+      if (res.ok && data.board?.[stage]) {
+        setLocalBoard((prev) => ({
+          ...prev,
+          [stage]: [...(prev[stage] ?? []), ...data.board[stage]],
+        }));
+      }
+    } finally {
+      setLoadingStage(null);
+    }
   }
 
   return (
@@ -83,7 +114,7 @@ export default function KanbanBoard({
 
       <div className="kanban-board">
         {EMPLOYER_STAGES.map((stage) => {
-          const cards = board[stage] ?? [];
+          const cards = localBoard[stage] ?? [];
           return (
             <div
               key={stage}
@@ -94,7 +125,10 @@ export default function KanbanBoard({
               <div className="kanban-col-head">
                 <span className={`kanban-dot dot-${stage}`} />
                 {stageLabel(stage)}
-                <span className="kanban-count">{cards.length}</span>
+                <span className="kanban-count">
+                  {cards.length}
+                  {stageCounts[stage] != null ? ` / ${stageCounts[stage]}` : ""}
+                </span>
               </div>
               {cards.map((card) => (
                 <div
@@ -125,6 +159,16 @@ export default function KanbanBoard({
                   </div>
                 </div>
               ))}
+              {hasMore[stage] && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm kanban-load-more"
+                  disabled={loadingStage === stage}
+                  onClick={() => void loadMore(stage)}
+                >
+                  {loadingStage === stage ? "Loading…" : "Load more"}
+                </button>
+              )}
             </div>
           );
         })}

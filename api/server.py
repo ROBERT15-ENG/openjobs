@@ -29,13 +29,26 @@ from job_utils import (
     validate_apply_url,
 )
 from application_stages import APPLICATION_STATUSES, EMPLOYER_STAGES, normalize_stage
-from employer_applications import (
-    applicant_needs_visa_sponsorship,
-    compute_stage_counts,
-    employer_row_dict,
-    sort_clause,
-    stage_filter_sql,
+from employer_applications import employer_row_dict
+from employer_query import (
+    EmployerAppFilters,
+    count_matching,
+    fetch_applications_page,
+    select_application_ids,
+    stage_counts_sql,
 )
+from screening_questions import (
+    MAX_QUESTIONS,
+    normalize_questions,
+    row_to_public,
+    validate_answers,
+)
+from email_queue import enqueue_stage_email, ensure_worker
+from locale_utils import employer_timezone, format_in_tz
+from phone_utils import normalize_phone, validate_phone
+from salary_utils import annualize, format_salary_range
+from screening_templates import templates_for_country
+import notification_channels
 
 # SEO infrastructure
 from seo_utils import parse_job_slug, job_canonical_url, should_noindex
@@ -102,6 +115,7 @@ OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://localhost:11434')
 
 DB_PATH = resolve_sqlite_path()
 init_db(DB_PATH)  # create missing tables/columns on a fresh or older database
+ensure_worker(DB_PATH)
 
 def get_db():
     """Request-scoped connection. Do NOT call .close() on it — teardown does that."""
@@ -560,12 +574,18 @@ def logout():
 @require_auth
 def me():
     db = get_db()
-    user = db.execute("SELECT id, name, email, role, skills, phone, company, preferred_location, created_at FROM users WHERE id = ?",
-                      (request.user_id,)).fetchone()
+    user = db.execute(
+        "SELECT id, name, email, role, skills, phone, company, preferred_location, "
+        "country, employer_country, county, created_at FROM users WHERE id = ?",
+        (request.user_id,),
+    ).fetchone()
     if not user:
         return jsonify({'error': 'User not found'}), 404
     user_dict = dict(user)
     user_dict['employer_id'] = user_dict['id'] if user_dict['role'] == 'employer' else None
+    if user_dict['role'] == 'employer' and not user_dict.get('employer_country'):
+        user_dict['employer_country'] = user_dict.get('country') or 'AU'
+    user_dict['timezone'] = employer_timezone(user_dict.get('employer_country') or user_dict.get('country'))
     return jsonify({'user': user_dict})
 
 
@@ -814,18 +834,8 @@ def _force_https():
 
 # ============ JOBS ============
 
-def _fmt_salary(salary_min, salary_max, currency='AUD'):
-    """Human-readable salary range, e.g. 'AUD 80,000 – 120,000'. Empty string if unknown."""
-    currency = currency or 'AUD'
-    if salary_min and salary_max:
-        if salary_min == salary_max:
-            return f"{currency} {salary_min:,.0f}"
-        return f"{currency} {salary_min:,.0f} – {salary_max:,.0f}"
-    if salary_min:
-        return f"{currency} {salary_min:,.0f}+"
-    if salary_max:
-        return f"Up to {currency} {salary_max:,.0f}"
-    return ''
+def _fmt_salary(salary_min, salary_max, currency='AUD', period='annual'):
+    return format_salary_range(salary_min, salary_max, currency or 'AUD', period or 'annual')
 
 
 @app.route('/api/jobs', methods=['GET'])
@@ -921,7 +931,10 @@ def get_jobs():
         row = dict(j)
         row['views'] = row.pop('view_count', 0)
         row['featured_active'] = job_is_featured_active(row, now)
-        row['salary'] = _fmt_salary(row.get('salary_min'), row.get('salary_max'), row.get('salary_currency', 'AUD'))
+        row['salary'] = _fmt_salary(
+            row.get('salary_min'), row.get('salary_max'),
+            row.get('salary_currency', 'AUD'), row.get('salary_period', 'annual'),
+        )
         result.append(row)
 
     return jsonify({
@@ -943,7 +956,15 @@ def get_job(job_id):
     job = dict(job)
     job['featured_active'] = job_is_featured_active(job)
     if job.get('salary_min') or job.get('salary_max'):
-        job['salary'] = _fmt_salary(job.get('salary_min'), job.get('salary_max'), job.get('salary_currency', 'AUD'))
+        job['salary'] = _fmt_salary(
+            job.get('salary_min'), job.get('salary_max'),
+            job.get('salary_currency', 'AUD'), job.get('salary_period', 'annual'),
+        )
+    screening = db.execute(
+        "SELECT * FROM job_screening_questions WHERE job_id = ? ORDER BY sort_order, id",
+        (job_id,),
+    ).fetchall()
+    job['screening_questions'] = [row_to_public(r) for r in screening]
     return jsonify(job)
 
 @app.route('/api/jobs', methods=['POST'])
@@ -971,26 +992,34 @@ def create_job():
             apply_url = apply_url_from_description(data.get('description'))
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
+    period = data.get('salary_period', 'annual')
+    if period not in ('monthly', 'annual'):
+        period = 'annual'
+    smin = annualize(data.get('salary_min'), period)
+    smax = annualize(data.get('salary_max'), period)
+    currency = data.get('salary_currency', 'AUD')
+    salary_label = _fmt_salary(smin, smax, currency, period)
     db.execute("""INSERT INTO jobs (
         title, company, location, description, salary, category, is_active, created_at,
-        work_type, work_arrangement, salary_min, salary_max, salary_currency,
+        work_type, work_arrangement, salary_min, salary_max, salary_currency, salary_period,
         search_summary, selling_points, video_url, expires_at, skills, employer_id,
         company_rating, is_featured, visa_sponsorship, apply_url
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data.get('title'),
             data.get('company'),
             data.get('location'),
             data.get('description'),
-            data.get('salary') or '',
+            salary_label or data.get('salary') or '',
             data.get('category', 'General'),
             1,
             datetime.datetime.now().isoformat(),
             data.get('work_type', 'full_time'),
             data.get('work_arrangement', 'remote'),
-            data.get('salary_min'),
-            data.get('salary_max'),
-            data.get('salary_currency', 'AUD'),
+            smin,
+            smax,
+            currency,
+            period,
             data.get('search_summary', '')[:300],
             json.dumps(data.get('selling_points', []))[:500],
             data.get('video_url', ''),
@@ -1059,10 +1088,12 @@ def update_job(job_id):
     if not data:
         return jsonify({'error': 'No update fields provided'}), 400
     ALLOWED = ['title', 'description', 'location', 'salary', 'salary_min', 'salary_max',
-               'salary_currency', 'category', 'work_type', 'work_arrangement',
+               'salary_currency', 'salary_period', 'category', 'work_type', 'work_arrangement',
                'is_active', 'expires_at', 'skills', 'selling_points', 'video_url',
                'visa_sponsorship', 'apply_url']
     updates = {k: v for k, v in data.items() if k in ALLOWED}
+    if 'salary_period' in updates and updates['salary_period'] not in ('monthly', 'annual'):
+        updates['salary_period'] = 'annual'
     if 'visa_sponsorship' in updates:
         updates['visa_sponsorship'] = normalize_visa_sponsorship(updates['visa_sponsorship'])
     if 'apply_url' in updates:
@@ -1075,6 +1106,25 @@ def update_job(job_id):
             if admin_key in data:
                 updates[admin_key] = data[admin_key]
     db = get_db()
+    period = updates.get('salary_period')
+    if period or 'salary_min' in updates or 'salary_max' in updates:
+        if not period:
+            prow = db.execute('SELECT salary_period FROM jobs WHERE id=?', (job_id,)).fetchone()
+            period = (prow['salary_period'] if prow else None) or 'annual'
+        if 'salary_min' in updates:
+            updates['salary_min'] = annualize(updates['salary_min'], period)
+        if 'salary_max' in updates:
+            updates['salary_max'] = annualize(updates['salary_max'], period)
+        if 'salary_min' in updates or 'salary_max' in updates:
+            row = db.execute(
+                'SELECT salary_min, salary_max, salary_currency, salary_period FROM jobs WHERE id=?',
+                (job_id,),
+            ).fetchone()
+            smin = updates.get('salary_min', row['salary_min'])
+            smax = updates.get('salary_max', row['salary_max'])
+            cur = updates.get('salary_currency', row['salary_currency'])
+            per = updates.get('salary_period', row['salary_period'] or 'annual')
+            updates['salary'] = _fmt_salary(smin, smax, cur, per)
     if 'description' in updates and 'apply_url' not in data:
         parsed = apply_url_from_description(updates.get('description'))
         if parsed:
@@ -1158,13 +1208,28 @@ def get_skills():
 @require_auth
 def update_user_profile():
     data = request.json or {}
-    ALLOWED = ['name', 'skills', 'phone', 'preferred_location', 'experience', 'company']
+    ALLOWED = ['name', 'skills', 'phone', 'preferred_location', 'experience', 'company',
+               'country', 'employer_country', 'county']
     updates = {k: v for k, v in data.items() if k in ALLOWED}
     if not updates:
         return jsonify({'error': f'No valid fields. Allowed: {ALLOWED}'}), 400
+    db = get_db()
+    row = db.execute(
+        "SELECT employer_country, country, role FROM users WHERE id = ?",
+        (request.user_id,),
+    ).fetchone()
+    country = (updates.get('employer_country') or updates.get('country')
+               or (row['employer_country'] if row else None) or (row['country'] if row else None))
+    if 'phone' in updates:
+        ok, normalized_or_err = validate_phone(updates['phone'], country=country)
+        if not ok:
+            return jsonify({'error': normalized_or_err}), 400
+        if normalized_or_err:
+            updates['phone'] = normalized_or_err
+    if row and row['role'] == 'employer' and updates.get('employer_country'):
+        updates['employer_country'] = str(updates['employer_country']).upper()[:2]
     set_clause = ', '.join(f'{k} = ?' for k in updates)
     values = list(updates.values()) + [request.user_id]
-    db = get_db()
     db.execute(f'UPDATE users SET {set_clause} WHERE id = ?', values)
     db.commit()
     user = db.execute('SELECT id, name, email, role, skills, phone, preferred_location, experience, created_at FROM users WHERE id = ?',
@@ -1222,6 +1287,7 @@ def submit_application():
 @require_auth
 def quick_apply(job_id):
     db = get_db()
+    payload = request.get_json(silent=True) or {}
     user = db.execute("SELECT name, email, resume_text, kyc_status, cv_link FROM users WHERE id = ?",
                       (request.user_id,)).fetchone()
     job = db.execute(
@@ -1232,6 +1298,8 @@ def quick_apply(job_id):
     if not user or not job:
         return jsonify({'error': 'Not found'}), 404
     job = dict(job)
+    if job.get('apply_url'):
+        return jsonify({'error': 'Apply on company website'}), 400
 
     # Gate: no duplicate applications
     existing = db.execute("SELECT id FROM applications WHERE job_id = ? AND user_id = ?",
@@ -1239,12 +1307,23 @@ def quick_apply(job_id):
     if existing:
         return jsonify({'error': 'Already applied'}), 409
 
+    ok, err, screening_answers = validate_answers(db, job_id, payload.get('screening_answers'))
+    if not ok:
+        return jsonify({'error': err}), 400
+
     cover = "Hi, I'm " + str(user['name']) + ". I'm interested in the " + str(job['title']) + " role at " + str(job['company']) + "."
     db.execute("INSERT INTO applications (job_id, user_id, status, applied_at, cover_letter, resume_text, cv_link) "
                "VALUES (?, ?, 'pending', ?, ?, ?, ?)",
                (job_id, request.user_id, datetime.datetime.now().isoformat(), cover,
                 user['resume_text'], user['cv_link']))
     application_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
+    now = datetime.datetime.now().isoformat()
+    for qid, ans in screening_answers:
+        db.execute(
+            "INSERT INTO application_screening_answers (application_id, question_id, answer, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (application_id, qid, ans, now),
+        )
     db.execute("UPDATE jobs SET application_count = application_count + 1 WHERE id = ?", (job_id,))
     db.commit()
 
@@ -1275,69 +1354,81 @@ def _owns_job(db, job_id):
 
 
 def _send_optional_candidate_email(db, app_id, new_status, send_flag):
-    """Optional templated email on rejected/interview; failures are logged only."""
+    """Queue optional templated email; worker throttles delivery."""
     if not send_flag or new_status not in ('rejected', 'interview'):
         return
-    row = db.execute(
-        """SELECT u.email, u.name, j.title, j.company, eu.name AS employer_name
-           FROM applications a
-           JOIN users u ON u.id = a.user_id
-           JOIN jobs j ON j.id = a.job_id
-           LEFT JOIN users eu ON eu.id = j.employer_id
-           WHERE a.id = ?""",
-        (app_id,),
-    ).fetchone()
-    if not row or not row['email']:
-        return
-    try:
-        if new_status == 'rejected':
-            email_notifier.send_rejection_email(
-                row['email'],
-                row['name'] or 'Applicant',
-                row['title'],
-                row['company'],
-            )
-        else:
-            email_notifier.send_interview_email(
-                row['email'],
-                row['name'] or 'Applicant',
-                row['title'],
-                row['company'],
-                employer_name=row['employer_name'],
-            )
-    except Exception as e:
-        print(f"[pipeline] candidate email error: {e}")
+    enqueue_stage_email(db, app_id, new_status)
+
+
+def _employer_active_jobs(db, emp_id):
+    rows = db.execute(
+        "SELECT id, title FROM jobs WHERE employer_id = ? AND is_active = 1 ORDER BY title",
+        (emp_id,),
+    ).fetchall()
+    return rows, [r['id'] for r in rows]
+
+
+def _parse_page_limit(args):
+    page = max(args.get('page', 1, type=int) or 1, 1)
+    limit = args.get('limit', 25, type=int) or 25
+    if limit not in (25, 50, 100):
+        limit = 25
+    return page, limit, (page - 1) * limit
 
 
 @app.route('/api/kanban/<int:job_id>', methods=['GET'])
 @require_auth
 def get_kanban(job_id):
-    "Return kanban board data for one job — all applications grouped by status."
+    "Paginated kanban columns for one job (default 25 cards per stage)."
     db = get_db()
     if not _owns_job(db, job_id):
         return jsonify({'error': 'Not found'}), 404
 
-    apps = db.execute("""
-        SELECT a.id, a.status, a.applied_at, a.cover_letter, a.employer_notes, a.employer_rating,
-               a.seen_by_employer_at,
-               u.name as applicant_name, u.email as applicant_email, u.visa_status, u.preferred_location
-        FROM applications a
-        JOIN users u ON a.user_id = u.id
-        WHERE a.job_id = ? AND COALESCE(a.status, '') != 'withdrawn'
-        ORDER BY a.applied_at DESC
-    """, (job_id,)).fetchall()
+    limit = request.args.get('limit', 25, type=int) or 25
+    limit = min(max(limit, 1), 100)
+    offsets_raw = request.args.get('offsets', '{}') or '{}'
+    try:
+        offsets = json.loads(offsets_raw) if isinstance(offsets_raw, str) else {}
+    except json.JSONDecodeError:
+        offsets = {}
+    if not isinstance(offsets, dict):
+        offsets = {}
 
+    emp_row = db.execute(
+        "SELECT employer_country, country FROM users WHERE id = ?",
+        (request.employer_id,),
+    ).fetchone()
+    tz = employer_timezone(
+        (emp_row['employer_country'] if emp_row else None)
+        or (emp_row['country'] if emp_row else None)
+    )
+    base = EmployerAppFilters(
+        employer_id=request.employer_id,
+        job_ids=[job_id],
+        job_id=job_id,
+    )
+    stage_counts = stage_counts_sql(db, base)
     board = {s: [] for s in EMPLOYER_STAGES}
-    for a in apps:
-        stage = normalize_stage(a['status'])
-        if stage not in board:
-            continue
-        board[stage].append(employer_row_dict(a))
+    has_more = {s: False for s in EMPLOYER_STAGES}
+    for stage in EMPLOYER_STAGES:
+        off = int(offsets.get(stage, 0) or 0)
+        col_filters = EmployerAppFilters(
+            employer_id=request.employer_id,
+            job_ids=[job_id],
+            job_id=job_id,
+            stage=stage,
+        )
+        total_stage = count_matching(db, col_filters)
+        cards = fetch_applications_page(db, col_filters, limit=limit, offset=off, timezone=tz)
+        board[stage] = cards
+        has_more[stage] = off + len(cards) < total_stage
 
     return jsonify({
         'success': True,
         'board': board,
-        'stage_counts': {s: len(board[s]) for s in EMPLOYER_STAGES},
+        'stage_counts': stage_counts,
+        'has_more': has_more,
+        'limit': limit,
     })
 
 
@@ -2387,111 +2478,249 @@ def mark_all_notifications_read():
 @require_auth
 def employer_applications():
     emp_id = request.employer_id
-    stage = request.args.get('stage', request.args.get('status', 'all'))
-    job_id = request.args.get('job_id', type=int)
-    q = (request.args.get('q') or '').strip()
-    sort = request.args.get('sort', 'newest')
-    location = (request.args.get('location') or '').strip()
-    visa_needed = request.args.get('visa_needed', '').lower() in ('1', 'true', 'yes')
-
     db = get_db()
-    job_rows = db.execute(
-        "SELECT id, title FROM jobs WHERE employer_id = ? AND is_active = 1 ORDER BY title",
-        (emp_id,),
-    ).fetchall()
-    job_ids = [j['id'] for j in job_rows]
+    job_rows, job_ids = _employer_active_jobs(db, emp_id)
     if not job_ids:
         return jsonify({
             'applications': [],
             'stage_counts': {s: 0 for s in EMPLOYER_STAGES},
             'jobs': [],
+            'pagination': {'page': 1, 'limit': 25, 'total': 0, 'pages': 0},
+            'matching_total': 0,
         })
-    if job_id and job_id not in job_ids:
+    filters = EmployerAppFilters.from_request(emp_id, job_ids, request.args)
+    if filters.job_id and filters.job_id not in job_ids:
         return jsonify({'error': 'Job not found'}), 404
-
-    ph = ','.join('?' * len(job_ids))
-    qry = f"""SELECT a.*, j.title as job_title, j.company, u.name as applicant_name, u.email as applicant_email,
-                     u.visa_status, u.preferred_location, u.county
-              FROM applications a
-              JOIN jobs j ON a.job_id = j.id
-              LEFT JOIN users u ON a.user_id = u.id
-              WHERE a.job_id IN ({ph})"""
-    params: list = list(job_ids)
-    if job_id:
-        qry += " AND a.job_id = ?"
-        params.append(job_id)
-    frag, extra = stage_filter_sql(stage)
-    qry += frag
-    params.extend(extra)
-    if q:
-        qry += " AND (LOWER(COALESCE(u.name,'')) LIKE ? OR LOWER(COALESCE(u.email,'')) LIKE ?)"
-        like = f"%{q.lower()}%"
-        params.extend([like, like])
-    if location:
-        qry += (
-            " AND (LOWER(COALESCE(u.preferred_location,'')) LIKE ? "
-            "OR LOWER(COALESCE(u.county,'')) LIKE ? OR LOWER(COALESCE(j.location,'')) LIKE ?)"
-        )
-        loc = f"%{location.lower()}%"
-        params.extend([loc, loc, loc])
-    qry += sort_clause(sort)
-    apps = db.execute(qry, params).fetchall()
-    rows = [employer_row_dict(a) for a in apps]
-    if visa_needed:
-        rows = [r for r in rows if r.get('visa_needs_sponsorship')]
-
-    all_for_counts = db.execute(
-        f"""SELECT a.status FROM applications a
-            JOIN jobs j ON a.job_id = j.id
-            WHERE a.job_id IN ({ph})""",
-        job_ids,
-    ).fetchall()
-    stage_counts = compute_stage_counts([dict(r) for r in all_for_counts])
-
+    emp_row = db.execute(
+        "SELECT employer_country, country FROM users WHERE id = ?",
+        (emp_id,),
+    ).fetchone()
+    tz = employer_timezone(
+        (emp_row['employer_country'] if emp_row else None)
+        or (emp_row['country'] if emp_row else None)
+    )
+    page, limit, offset = _parse_page_limit(request.args)
+    total = count_matching(db, filters)
+    pages = (total + limit - 1) // limit if total else 0
+    rows = fetch_applications_page(db, filters, limit=limit, offset=offset, timezone=tz)
+    counts_filters = EmployerAppFilters(
+        employer_id=emp_id,
+        job_ids=job_ids,
+        job_id=filters.job_id,
+        q=filters.q,
+        sort=filters.sort,
+        location=filters.location,
+        visa_needed=filters.visa_needed,
+        screening_filters=filters.screening_filters,
+    )
+    stage_counts = stage_counts_sql(db, counts_filters)
+    questions = []
+    if filters.job_id:
+        questions = [
+            row_to_public(r)
+            for r in db.execute(
+                "SELECT * FROM job_screening_questions WHERE job_id = ? ORDER BY sort_order, id",
+                (filters.job_id,),
+            ).fetchall()
+        ]
     return jsonify({
         'applications': rows,
         'stage_counts': stage_counts,
         'jobs': [{'id': j['id'], 'title': j['title']} for j in job_rows],
+        'pagination': {'page': page, 'limit': limit, 'total': total, 'pages': pages},
+        'matching_total': total,
+        'screening_questions': questions,
+        'employer_timezone': tz,
     })
+
+
+@app.route('/api/employer/screening-templates', methods=['GET'])
+@require_auth
+def employer_screening_templates():
+    db = get_db()
+    row = db.execute(
+        "SELECT employer_country, country FROM users WHERE id = ?",
+        (request.employer_id,),
+    ).fetchone()
+    country = (row['employer_country'] if row else None) or (row['country'] if row else None) or 'AU'
+    return jsonify({'country': country, 'templates': templates_for_country(country)})
+
+
+@app.route('/api/employer/applications/export', methods=['GET'])
+@require_auth
+def employer_applications_export():
+    import csv
+    import io
+
+    emp_id = request.employer_id
+    db = get_db()
+    job_rows, job_ids = _employer_active_jobs(db, emp_id)
+    if not job_ids:
+        return jsonify({'error': 'No jobs'}), 404
+    filters = EmployerAppFilters.from_request(emp_id, job_ids, request.args)
+    if filters.job_id and filters.job_id not in job_ids:
+        return jsonify({'error': 'Job not found'}), 404
+    ids = select_application_ids(db, filters)
+    if not ids:
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(['# OpenJobs export — only your own job applications.'])
+        w.writerow([
+            'application_id', 'applicant_name', 'email', 'job_title', 'company',
+            'stage', 'applied_at', 'rating', 'location', 'visa_status',
+        ])
+        return app.response_class(
+            buf.getvalue(),
+            mimetype='text/csv',
+            headers={'Content-Disposition': 'attachment; filename=applications.csv'},
+        )
+    ph = ','.join('?' * len(ids))
+    apps = db.execute(
+        f"""SELECT a.id, a.status, a.applied_at, a.employer_rating,
+                   j.title AS job_title, j.company,
+                   u.name AS applicant_name, u.email AS applicant_email,
+                   u.preferred_location, u.visa_status
+            FROM applications a
+            JOIN jobs j ON j.id = a.job_id
+            LEFT JOIN users u ON u.id = a.user_id
+            WHERE a.id IN ({ph}) AND j.employer_id = ?""",
+        ids + [emp_id],
+    ).fetchall()
+    emp_row = db.execute(
+        "SELECT employer_country, country FROM users WHERE id = ?",
+        (emp_id,),
+    ).fetchone()
+    country = ((emp_row or {}).get('employer_country') or (emp_row or {}).get('country') or '').upper()
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([
+        '# OpenJobs export — only your own job applications. No CV/resume files.',
+        '# Kenya Data Protection Act 2019: lawful recruitment use only; delete when no longer needed (see docs/COMPLIANCE_KE_DPA.md, retention typically ≤12 months).',
+    ])
+    if country in ('KE', 'KENYA'):
+        w.writerow(['# Data controller: your organisation. Processor: OpenJobs platform.'])
+    w.writerow([
+        'application_id', 'applicant_name', 'email', 'job_title', 'company',
+        'stage', 'applied_at', 'rating', 'location', 'visa_status',
+    ])
+    for a in apps:
+        w.writerow([
+            a['id'],
+            a['applicant_name'] or '',
+            a['applicant_email'] or '',
+            a['job_title'],
+            a['company'],
+            normalize_stage(a['status']),
+            a['applied_at'],
+            a['employer_rating'] or '',
+            a['preferred_location'] or '',
+            a['visa_status'] or '',
+        ])
+    return app.response_class(
+        buf.getvalue(),
+        mimetype='text/csv',
+        headers={'Content-Disposition': 'attachment; filename=applications.csv'},
+    )
 
 
 @app.route('/api/employer/applications/bulk-status', methods=['POST'])
 @require_auth
 def employer_applications_bulk_status():
     data = request.json or {}
-    app_ids = data.get('application_ids') or []
     new_status = normalize_stage(data.get('status'))
-    if not app_ids or not isinstance(app_ids, list):
-        return jsonify({'error': 'application_ids required'}), 400
     if new_status not in EMPLOYER_STAGES:
         return jsonify({'error': f'Invalid status. Must be one of: {EMPLOYER_STAGES}'}), 400
     emp_id = request.employer_id
     db = get_db()
-    now = datetime.datetime.now().isoformat()
+    _, job_ids = _employer_active_jobs(db, emp_id)
+    if not job_ids:
+        return jsonify({'error': 'No jobs'}), 404
     send_mail = bool(data.get('send_candidate_email'))
-    updated = 0
-    for app_id in app_ids:
-        try:
-            app_id = int(app_id)
-        except (TypeError, ValueError):
-            continue
-        row = db.execute(
-            """SELECT a.id FROM applications a
-               JOIN jobs j ON j.id = a.job_id
-               WHERE a.id = ? AND j.employer_id = ?""",
-            (app_id, emp_id),
-        ).fetchone()
-        if not row:
-            continue
-        db.execute(
-            "UPDATE applications SET status=?, updated_at=?, seen_by_employer_at=COALESCE(seen_by_employer_at, ?) "
-            "WHERE id=?",
-            (new_status, now, now, app_id),
-        )
-        _send_optional_candidate_email(db, app_id, new_status, send_mail)
-        updated += 1
+    if data.get('select_all_matching'):
+        filt_body = data.get('filters') or {}
+        merged = dict(filt_body)
+        class _Args:
+            def get(self, key, default=None, type=None):
+                v = merged.get(key, default)
+                if type is int and v is not None:
+                    try:
+                        return int(v)
+                    except (TypeError, ValueError):
+                        return default
+                return v
+
+            def keys(self):
+                return merged.keys()
+        filters = EmployerAppFilters.from_request(emp_id, job_ids, _Args())
+        app_ids = select_application_ids(db, filters)
+    else:
+        app_ids = data.get('application_ids') or []
+        if not app_ids or not isinstance(app_ids, list):
+            return jsonify({'error': 'application_ids required'}), 400
+        app_ids = [int(x) for x in app_ids if str(x).isdigit()]
+    if not app_ids:
+        return jsonify({'success': True, 'updated': 0, 'status': new_status})
+    now = datetime.datetime.now().isoformat()
+    ph = ','.join('?' * len(app_ids))
+    db.execute(
+        f"""UPDATE applications SET status=?, updated_at=?, seen_by_employer_at=COALESCE(seen_by_employer_at, ?)
+            WHERE id IN ({ph}) AND job_id IN (
+              SELECT id FROM jobs WHERE employer_id = ?
+            )""",
+        [new_status, now, now, *app_ids, emp_id],
+    )
+    updated = db.execute("SELECT changes()").fetchone()[0]
+    if send_mail:
+        for app_id in app_ids:
+            _send_optional_candidate_email(db, app_id, new_status, True)
     db.commit()
-    return jsonify({'success': True, 'updated': updated, 'status': new_status})
+    return jsonify({'success': True, 'updated': updated, 'status': new_status, 'emails_queued': send_mail})
+
+
+@app.route('/api/jobs/<int:job_id>/screening-questions', methods=['GET'])
+def job_screening_questions_public(job_id):
+    db = get_db()
+    if not db.execute("SELECT id FROM jobs WHERE id = ? AND is_active = 1", (job_id,)).fetchone():
+        return jsonify({'error': 'Not found'}), 404
+    rows = db.execute(
+        "SELECT * FROM job_screening_questions WHERE job_id = ? ORDER BY sort_order, id",
+        (job_id,),
+    ).fetchall()
+    return jsonify({'questions': [row_to_public(r) for r in rows]})
+
+
+@app.route('/api/jobs/<int:job_id>/screening-questions', methods=['PUT'])
+@require_auth
+def job_screening_questions_put(job_id):
+    db = get_db()
+    job = db.execute("SELECT employer_id FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if not job or (job['employer_id'] != request.employer_id and not _is_admin()):
+        return jsonify({'error': 'Not found'}), 404
+    data = request.json or {}
+    normalized = normalize_questions(data.get('questions') or data.get('screening_questions'))
+    if len(normalized) > MAX_QUESTIONS:
+        return jsonify({'error': f'Max {MAX_QUESTIONS} screening questions'}), 400
+    db.execute("DELETE FROM job_screening_questions WHERE job_id = ?", (job_id,))
+    now = datetime.datetime.now().isoformat()
+    for q in normalized:
+        db.execute(
+            """INSERT INTO job_screening_questions (job_id, sort_order, prompt, kind, choices, created_at)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (
+                job_id,
+                q['sort_order'],
+                q['prompt'],
+                q['kind'],
+                json.dumps(q['choices']) if q['kind'] == 'choice' else json.dumps(['yes', 'no']),
+                now,
+            ),
+        )
+    db.commit()
+    rows = db.execute(
+        "SELECT * FROM job_screening_questions WHERE job_id = ? ORDER BY sort_order, id",
+        (job_id,),
+    ).fetchall()
+    return jsonify({'success': True, 'questions': [row_to_public(r) for r in rows]})
 
 
 @app.route('/api/employer/applications/mark-seen', methods=['POST'])

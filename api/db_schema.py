@@ -46,6 +46,7 @@ SCHEMA = {
         ('dob',                'TEXT'),
         ('nationality',        'TEXT'),
         ('country',            'TEXT'),
+        ('employer_country',   "TEXT DEFAULT 'AU'"),
         ('county',             'TEXT'),
         ('address',            'TEXT'),
         ('visa_status',        'TEXT'),
@@ -60,6 +61,7 @@ SCHEMA = {
         ('salary_min',        'INTEGER'),
         ('salary_max',        'INTEGER'),
         ('salary_currency',   "TEXT DEFAULT 'AUD'"),
+        ('salary_period',     "TEXT DEFAULT 'annual'"),
         ('category',          "TEXT DEFAULT 'General'"),
         ('work_type',         "TEXT DEFAULT 'full_time'"),
         ('work_arrangement',  "TEXT DEFAULT 'remote'"),
@@ -197,6 +199,32 @@ SCHEMA = {
         ('read_at',         'TEXT'),
         ('created_at',      'TEXT DEFAULT CURRENT_TIMESTAMP'),
     ],
+    'job_screening_questions': [
+        ('id',          'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('job_id',      'INTEGER NOT NULL REFERENCES jobs(id)'),
+        ('sort_order',  'INTEGER NOT NULL DEFAULT 0'),
+        ('prompt',      'TEXT NOT NULL'),
+        ('kind',        "TEXT NOT NULL DEFAULT 'yes_no'"),
+        ('choices',     'TEXT'),
+        ('created_at',  'TEXT DEFAULT CURRENT_TIMESTAMP'),
+    ],
+    'application_screening_answers': [
+        ('id',              'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('application_id',  'INTEGER NOT NULL REFERENCES applications(id)'),
+        ('question_id',     'INTEGER NOT NULL REFERENCES job_screening_questions(id)'),
+        ('answer',          'TEXT NOT NULL'),
+        ('created_at',      'TEXT DEFAULT CURRENT_TIMESTAMP'),
+    ],
+    'email_queue': [
+        ('id',              'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('application_id',  'INTEGER NOT NULL REFERENCES applications(id)'),
+        ('kind',            'TEXT NOT NULL'),
+        ('payload_json',    'TEXT'),
+        ('status',          "TEXT NOT NULL DEFAULT 'pending'"),
+        ('last_error',      'TEXT'),
+        ('created_at',      'TEXT DEFAULT CURRENT_TIMESTAMP'),
+        ('sent_at',         'TEXT'),
+    ],
 }
 
 # Constraints that cannot be expressed as a column declaration.
@@ -204,6 +232,7 @@ UNIQUE_INDEXES = [
     ('idx_saved_jobs_user_job',    'saved_jobs',    ['user_id', 'job_id']),
     ('idx_kyc_documents_user_type', 'kyc_documents', ['user_id', 'doc_type']),
     ('idx_company_ratings_unique',  'company_ratings', ['company', 'user_id']),
+    ('idx_screening_ans_unique',   'application_screening_answers', ['application_id', 'question_id']),
 ]
 
 INDEXES = [
@@ -211,9 +240,17 @@ INDEXES = [
     ('idx_jobs_visa',           'jobs',         ['visa_sponsorship']),
     ('idx_search_alerts_status','search_alerts',['status', 'frequency']),
     ('idx_jobs_employer',       'jobs',         ['employer_id']),
+    ('idx_jobs_employer_active', 'jobs',        ['employer_id', 'is_active']),
     ('idx_applications_job',    'applications', ['job_id']),
     ('idx_applications_user',   'applications', ['user_id']),
+    ('idx_applications_job_status', 'applications', ['job_id', 'status']),
+    ('idx_applications_job_applied', 'applications', ['job_id', 'applied_at']),
+    ('idx_applications_applied', 'applications', ['applied_at']),
     ('idx_notifications_user',  'notifications',  ['user_id', 'read_at']),
+    ('idx_screening_job',       'job_screening_questions', ['job_id']),
+    ('idx_screening_ans_app',   'application_screening_answers', ['application_id']),
+    ('idx_screening_ans_q',     'application_screening_answers', ['question_id', 'answer']),
+    ('idx_email_queue_status',  'email_queue',  ['status', 'created_at']),
 ]
 
 

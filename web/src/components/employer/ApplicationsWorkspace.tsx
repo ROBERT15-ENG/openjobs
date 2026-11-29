@@ -8,9 +8,21 @@ import {
   stageLabel,
 } from "@/lib/application-stages";
 import { timeAgo } from "@/lib/format";
-import type { EmployerApplication } from "@/lib/types";
-import StageEmailConfirm from "./StageEmailConfirm";
+import type {
+  EmployerApplication,
+  ListPagination,
+  ScreeningQuestion,
+} from "@/lib/types";
+import dynamic from "next/dynamic";
 import StatusBadge from "./StatusBadge";
+import { formatEmployerDate } from "@/lib/locale";
+
+const StageEmailConfirm = dynamic(() => import("./StageEmailConfirm"), {
+  ssr: false,
+});
+const ExportConsentModal = dynamic(() => import("./ExportConsentModal"), {
+  ssr: false,
+});
 
 type JobOpt = { id: number; title: string };
 
@@ -26,6 +38,7 @@ function useFilters() {
         if (v === undefined || v === "" || v === "all") p.delete(k);
         else p.set(k, v);
       }
+      if (!("page" in patch)) p.set("page", "1");
       router.push(`/employer/applications?${p.toString()}`);
     },
     [router, searchParams],
@@ -37,6 +50,8 @@ function useFilters() {
     q: searchParams.get("q") ?? "",
     location: searchParams.get("location") ?? "",
     visa_needed: searchParams.get("visa_needed") === "1",
+    page: searchParams.get("page") ?? "1",
+    limit: searchParams.get("limit") ?? "25",
     set,
   };
 }
@@ -45,10 +60,20 @@ export default function ApplicationsWorkspace({
   initial,
   stageCounts,
   jobs,
+  pagination,
+  matchingTotal,
+  screeningQuestions,
+  employerCountry,
+  employerTimezone,
 }: {
   initial: EmployerApplication[];
   stageCounts: Record<string, number>;
   jobs: JobOpt[];
+  pagination: ListPagination;
+  matchingTotal: number;
+  screeningQuestions: ScreeningQuestion[];
+  employerCountry: string;
+  employerTimezone: string;
 }) {
   const router = useRouter();
   const f = useFilters();
@@ -66,6 +91,13 @@ export default function ApplicationsWorkspace({
     stage: string;
   } | null>(null);
   const [expanded, setExpanded] = useState<number | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [focusIdx, setFocusIdx] = useState(0);
+  const searchParams = useSearchParams();
+
+  useEffect(() => {
+    setFocusIdx(0);
+  }, [initial]);
 
   const totalNew = useMemo(
     () => initial.filter((a) => a.is_new).length,
@@ -115,16 +147,47 @@ export default function ApplicationsWorkspace({
     void applyStage(app.id, stage, false);
   }
 
-  async function bulkMove(stage: string, sendEmail: boolean) {
-    if (selected.size === 0) return;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (e.key === "j" || e.key === "ArrowDown") {
+        e.preventDefault();
+        setFocusIdx((i) => Math.min(i + 1, Math.max(initial.length - 1, 0)));
+      }
+      if (e.key === "k" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setFocusIdx((i) => Math.max(i - 1, 0));
+      }
+      const idx = Number(e.key);
+      if (idx >= 1 && idx <= EMPLOYER_STAGES.length && initial[focusIdx]) {
+        onStageSelect(initial[focusIdx], EMPLOYER_STAGES[idx - 1]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [initial, focusIdx]);
+
+  async function bulkMove(stage: string, sendEmail: boolean, allMatch = false) {
+    if (!allMatch && selected.size === 0) return;
+    const filters = Object.fromEntries(searchParams.entries());
     await fetch(`/api/proxy/employer/applications/bulk-status`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        application_ids: [...selected],
-        status: stage,
-        send_candidate_email: sendEmail,
-      }),
+      body: JSON.stringify(
+        allMatch
+          ? {
+              select_all_matching: true,
+              filters,
+              status: stage,
+              send_candidate_email: sendEmail,
+            }
+          : {
+              application_ids: [...selected],
+              status: stage,
+              send_candidate_email: sendEmail,
+            },
+      ),
     });
     setSelected(new Set());
     router.refresh();
@@ -132,6 +195,14 @@ export default function ApplicationsWorkspace({
 
   function toggleAll(checked: boolean) {
     setSelected(checked ? new Set(initial.map((a) => a.id)) : new Set());
+  }
+
+  function exportCsv() {
+    const qs = searchParams.toString();
+    window.location.assign(
+      `/api/proxy/employer/applications/export${qs ? `?${qs}` : ""}`,
+    );
+    setExportOpen(false);
   }
 
   return (
@@ -192,6 +263,16 @@ export default function ApplicationsWorkspace({
         </select>
         <select
           className="form-select"
+          value={f.limit}
+          onChange={(e) => f.set({ limit: e.target.value, page: "1" })}
+          aria-label="Page size"
+        >
+          <option value="25">25 / page</option>
+          <option value="50">50 / page</option>
+          <option value="100">100 / page</option>
+        </select>
+        <select
+          className="form-select"
           value={f.sort}
           onChange={(e) => f.set({ sort: e.target.value })}
           aria-label="Sort"
@@ -223,6 +304,34 @@ export default function ApplicationsWorkspace({
           />
           Visa sponsorship needed
         </label>
+        {screeningQuestions.map((q) => (
+          <select
+            key={q.id}
+            className="form-select"
+            value={searchParams.get(`screening_${q.id}`) ?? ""}
+            onChange={(e) =>
+              f.set({
+                [`screening_${q.id}`]: e.target.value || undefined,
+                page: "1",
+              } as Record<string, string | undefined>)
+            }
+            aria-label={q.prompt}
+          >
+            <option value="">{q.prompt.slice(0, 32)}…</option>
+            {(q.choices ?? ["yes", "no"]).map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        ))}
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => setExportOpen(true)}
+        >
+          Export CSV
+        </button>
         <button
           type="button"
           className="btn btn-ghost btn-sm"
@@ -239,9 +348,28 @@ export default function ApplicationsWorkspace({
         </button>
       </div>
 
-      {selected.size > 0 && (
+      <p className="apps-keyboard-hint">
+        Shortcuts: <kbd>j</kbd>/<kbd>k</kbd> move row, <kbd>1</kbd>–
+        <kbd>7</kbd> set stage on focused row.
+      </p>
+
+      {(selected.size > 0 || matchingTotal > 0) && (
         <div className="bulk-toolbar">
-          <span>{selected.size} selected</span>
+          <span>
+            {selected.size} on page
+            {matchingTotal > selected.size && (
+              <> · {matchingTotal} matching filter</>
+            )}
+          </span>
+          {matchingTotal > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={() => void bulkMove("reviewing", false, true)}
+            >
+              Select all {matchingTotal} → Reviewing
+            </button>
+          )}
           <select
             className="form-select"
             defaultValue=""
@@ -312,12 +440,16 @@ export default function ApplicationsWorkspace({
                 </tr>
               </thead>
               <tbody>
-                {initial.map((a) => {
+                {initial.map((a, rowIdx) => {
                   const stage = normalizeStage(a.status);
                   const isOpen = expanded === a.id;
                   return (
                     <Fragment key={a.id}>
-                      <tr className={a.is_new ? "apps-row-new" : undefined}>
+                      <tr
+                        className={`${a.is_new ? "apps-row-new" : ""}${
+                          rowIdx === focusIdx ? " apps-row-focus" : ""
+                        }`}
+                      >
                         <td>
                           <input
                             type="checkbox"
@@ -347,7 +479,10 @@ export default function ApplicationsWorkspace({
                         <td>
                           <StatusBadge status={stage} />
                         </td>
-                        <td>{timeAgo(a.applied_at)}</td>
+                        <td title={employerTimezone}>
+                          {a.applied_at_local ??
+                            formatEmployerDate(a.applied_at, employerTimezone)}
+                        </td>
                         <td>
                           <select
                             className="rating-select"
@@ -424,6 +559,43 @@ export default function ApplicationsWorkspace({
             </table>
           </div>
         </div>
+      )}
+
+      {pagination.pages > 1 && (
+        <div className="apps-pagination">
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={pagination.page <= 1}
+            onClick={() =>
+              f.set({ page: String(Math.max(pagination.page - 1, 1)) })
+            }
+          >
+            Previous
+          </button>
+          <span>
+            Page {pagination.page} of {pagination.pages} ({pagination.total}{" "}
+            applicants)
+          </span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            disabled={pagination.page >= pagination.pages}
+            onClick={() =>
+              f.set({ page: String(pagination.page + 1) })
+            }
+          >
+            Next
+          </button>
+        </div>
+      )}
+
+      {exportOpen && (
+        <ExportConsentModal
+          isKenya={employerCountry.toUpperCase().startsWith("KE")}
+          onCancel={() => setExportOpen(false)}
+          onConfirm={exportCsv}
+        />
       )}
 
       {pendingMove && (

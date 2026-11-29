@@ -1,8 +1,17 @@
 import type { Metadata } from "next";
+import dynamic from "next/dynamic";
 import { Suspense } from "react";
-import ApplicationsWorkspace from "@/components/employer/ApplicationsWorkspace";
 import { getEmployerApplications } from "@/lib/employer-api";
-import { getToken } from "@/lib/session";
+import { employerTimeZone } from "@/lib/locale";
+import { getSessionUser, getToken } from "@/lib/session";
+
+const ApplicationsWorkspace = dynamic(
+  () => import("@/components/employer/ApplicationsWorkspace"),
+  {
+    loading: () => <p className="page-sub">Loading applicants…</p>,
+    ssr: true,
+  },
+);
 
 export const metadata: Metadata = { title: "Applications" };
 
@@ -23,8 +32,11 @@ export default async function ApplicationsPage({
   searchParams: Promise<SP>;
 }) {
   const sp = await searchParams;
-  const token = await getToken();
+  const [token, user] = await Promise.all([getToken(), getSessionUser()]);
   const data = await getEmployerApplications(token!, spToSearch(sp));
+  const employerCountry = user?.employer_country ?? user?.country ?? "AU";
+  const employerTimezone =
+    data.employer_timezone ?? employerTimeZone(employerCountry);
 
   return (
     <>
@@ -37,6 +49,11 @@ export default async function ApplicationsPage({
           initial={data.applications}
           stageCounts={data.stage_counts}
           jobs={data.jobs}
+          pagination={data.pagination}
+          matchingTotal={data.matching_total}
+          screeningQuestions={data.screening_questions ?? []}
+          employerCountry={employerCountry}
+          employerTimezone={employerTimezone}
         />
       </Suspense>
     </>

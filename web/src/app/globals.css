@@ -1783,6 +1783,70 @@ button {
   color: #38bdf8;
 }
 
+.screening-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto auto;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  align-items: center;
+}
+
+.apps-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  margin: 1rem 0;
+  font-size: var(--type-small);
+}
+
+.apps-row-focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.apps-keyboard-hint {
+  font-size: var(--type-caption);
+  color: var(--color-text-muted);
+  margin-bottom: 0.75rem;
+}
+
+.apps-keyboard-hint kbd {
+  font-size: 10px;
+  padding: 0.1rem 0.35rem;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+
+.kanban-load-more {
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+@media (max-width: 640px) {
+  .apps-filter-bar {
+    grid-template-columns: 1fr;
+  }
+  .apps-keyboard-hint {
+    display: none;
+  }
+  .kanban-board {
+    gap: 0.65rem;
+  }
+  .kanban-col {
+    flex: 0 0 min(85vw, 260px);
+  }
+  .stage-counts-bar {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    padding-bottom: 0.35rem;
+  }
+  .data-table.apps-table th:nth-child(3),
+  .data-table.apps-table td:nth-child(3) {
+    display: none;
+  }
+}
+
 /* Alerts */
 .alert {
   border-radius: 10px;

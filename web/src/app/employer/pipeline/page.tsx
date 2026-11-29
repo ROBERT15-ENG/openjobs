@@ -1,6 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import KanbanBoardView from "@/components/employer/KanbanBoard";
+import dynamic from "next/dynamic";
+
+const KanbanBoardView = dynamic(
+  () => import("@/components/employer/KanbanBoard"),
+  { loading: () => <p className="page-sub">Loading pipeline…</p> },
+);
 import PipelineJobSelect from "@/components/employer/PipelineJobSelect";
 import { EMPLOYER_STAGES } from "@/lib/application-stages";
 import { getEmployerDashboard, getKanban } from "@/lib/employer-api";
@@ -47,14 +52,10 @@ export default async function PipelinePage({
     acc[s] = [];
     return acc;
   }, {} as KanbanBoardData);
-  const board: KanbanBoardData = kanban ?? emptyBoard;
-  const stageCounts = EMPLOYER_STAGES.reduce(
-    (acc, s) => {
-      acc[s] = board[s]?.length ?? 0;
-      return acc;
-    },
-    {} as Record<string, number>,
-  );
+  const board: KanbanBoardData = kanban?.board ?? emptyBoard;
+  const stageCounts = kanban?.stage_counts ?? {};
+  const hasMore = kanban?.has_more ?? {};
+  const kanbanLimit = kanban?.limit ?? 25;
 
   return (
     <>
@@ -74,7 +75,13 @@ export default async function PipelinePage({
         />
       </div>
 
-      <KanbanBoardView jobId={jobId} board={board} stageCounts={stageCounts} />
+      <KanbanBoardView
+        jobId={jobId}
+        board={board}
+        stageCounts={stageCounts}
+        hasMore={hasMore}
+        limit={kanbanLimit}
+      />
     </>
   );
 }

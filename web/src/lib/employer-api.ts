@@ -3,7 +3,7 @@ import type {
   AppNotification,
   EmployerApplicationsResponse,
   EmployerDashboard,
-  KanbanBoard,
+  KanbanResponse,
 } from "./types";
 
 /** Server-side fetchers for the employer surface. All require the
@@ -40,6 +40,9 @@ export async function getEmployerApplications(
     applications: data.applications ?? [],
     stage_counts: data.stage_counts ?? {},
     jobs: data.jobs ?? [],
+    pagination: data.pagination ?? { page: 1, limit: 25, total: 0, pages: 0 },
+    matching_total: data.matching_total ?? 0,
+    screening_questions: data.screening_questions ?? [],
   };
 }
 
@@ -68,12 +71,20 @@ export async function getNotificationUnreadCount(
 export async function getKanban(
   token: string,
   jobId: number,
-): Promise<KanbanBoard | null> {
-  const res = await flaskFetch(`/api/kanban/${jobId}`, {
+  search?: URLSearchParams,
+): Promise<KanbanResponse | null> {
+  const qs = search?.toString();
+  const path = qs ? `/api/kanban/${jobId}?${qs}` : `/api/kanban/${jobId}`;
+  const res = await flaskFetch(path, {
     headers: authed(token),
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GET /api/kanban/${jobId} ${res.status}`);
   const data = await res.json();
-  return (data.board ?? null) as KanbanBoard | null;
+  return {
+    board: data.board,
+    stage_counts: data.stage_counts ?? {},
+    has_more: data.has_more ?? {},
+    limit: data.limit ?? 25,
+  };
 }

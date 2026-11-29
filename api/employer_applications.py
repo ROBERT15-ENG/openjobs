@@ -59,10 +59,17 @@ def compute_stage_counts(rows: list[dict]) -> dict[str, int]:
     return counts
 
 
-def employer_row_dict(row) -> dict:
+def employer_row_dict(row, *, timezone: str | None = None) -> dict:
     """Strip ATS score from employer-facing payloads."""
     d = dict(row)
     d.pop("ats_score", None)
+    if timezone and d.get("applied_at"):
+        try:
+            from locale_utils import format_in_tz
+
+            d["applied_at_local"] = format_in_tz(d["applied_at"], timezone)
+        except Exception:
+            pass
     d["stage"] = normalize_stage(d.get("status"))
     d["is_new"] = not d.get("seen_by_employer_at")
     if d.get("employer_rating") is not None:

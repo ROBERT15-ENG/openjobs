@@ -7,6 +7,7 @@ export type Job = {
   salary_min: number | null;
   salary_max: number | null;
   salary_currency: string | null;
+  salary_period?: string | null;
   description: string;
   category: string | null;
   work_type: string | null;
@@ -24,6 +25,7 @@ export type Job = {
   apply_url?: string | null;
   application_count: number;
   company_rating: number;
+  screening_questions?: ScreeningQuestion[];
 };
 
 export type Pagination = {
@@ -48,6 +50,10 @@ export type SessionUser = {
   phone?: string | null;
   company?: string | null;
   preferred_location?: string | null;
+  country?: string | null;
+  employer_country?: string | null;
+  county?: string | null;
+  timezone?: string | null;
   created_at?: string;
 };
 
@@ -96,16 +102,44 @@ export type EmployerApplication = {
   company: string;
   applicant_name: string | null;
   applicant_email: string | null;
+  applied_at_local?: string | null;
   visa_status?: string | null;
   visa_needs_sponsorship?: boolean;
   preferred_location?: string | null;
   county?: string | null;
 };
 
+export type ScreeningQuestion = {
+  id: number;
+  job_id: number;
+  sort_order: number;
+  prompt: string;
+  kind: "yes_no" | "choice";
+  choices: string[];
+};
+
+export type ListPagination = {
+  page: number;
+  limit: number;
+  total: number;
+  pages: number;
+};
+
 export type EmployerApplicationsResponse = {
   applications: EmployerApplication[];
   stage_counts: Record<string, number>;
   jobs: { id: number; title: string }[];
+  pagination: ListPagination;
+  matching_total: number;
+  screening_questions?: ScreeningQuestion[];
+  employer_timezone?: string;
+};
+
+export type KanbanResponse = {
+  board: KanbanBoard;
+  stage_counts: Record<string, number>;
+  has_more: Record<string, boolean>;
+  limit: number;
 };
 
 export {
