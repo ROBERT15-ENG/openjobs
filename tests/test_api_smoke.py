@@ -111,6 +111,42 @@ class ApiSmokeTests(unittest.TestCase):
         self.assertEqual(r.status_code, 200)
         notify.assert_called_once()
 
+    def test_notifications_unread_and_mark_read(self):
+        import datetime
+        import jwt
+        import server as server_mod
+        from db import connect
+
+        con = connect(os.environ['SQLITE_PATH'])
+        con.execute(
+            "INSERT INTO users (name, email, role, password_hash) VALUES ('Emp N', 'emp-notif@test.com', 'employer', 'x')"
+        )
+        emp_id = con.execute("SELECT id FROM users WHERE email='emp-notif@test.com'").fetchone()[0]
+        now = datetime.datetime.now().isoformat()
+        con.execute(
+            "INSERT INTO notifications (user_id, kind, title, body, created_at) VALUES (?, 'application', 'Hi', 'Body', ?)",
+            (emp_id, now),
+        )
+        con.commit()
+        con.close()
+
+        token = jwt.encode(
+            {'user_id': emp_id, 'role': 'employer', 'email': 'emp-notif@test.com', 'employer_id': emp_id},
+            server_mod.JWT_SECRET,
+            algorithm='HS256',
+        )
+        headers = {'Authorization': f'Bearer {token}'}
+        self.assertEqual(
+            self.client.get('/api/notifications/unread-count', headers=headers).get_json()['unread'],
+            1,
+        )
+        nid = self.client.get('/api/notifications', headers=headers).get_json()['notifications'][0]['id']
+        self.client.patch(f'/api/notifications/{nid}/read', headers=headers)
+        self.assertEqual(
+            self.client.get('/api/notifications/unread-count', headers=headers).get_json()['unread'],
+            0,
+        )
+
     def test_robots_block_staging(self):
         with unittest.mock.patch.dict(os.environ, {'FLASK_ENV': 'staging'}, clear=False):
             from importlib import reload

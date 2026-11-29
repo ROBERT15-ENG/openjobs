@@ -1,6 +1,7 @@
-"""Employer email when a seeker submits an on-site application."""
+"""Employer email + in-app notifications for new on-site applications."""
 from __future__ import annotations
 
+import datetime
 import os
 
 WEB_APP_URL = os.environ.get(
@@ -21,15 +22,53 @@ def employer_dashboard_application_url(application_id: int) -> str:
     return f"{base}/employer/applications?application_id={application_id}"
 
 
+def create_employer_application_notification(
+    db,
+    *,
+    employer_id: int,
+    application_id: int,
+    job: dict,
+    applicant_name: str,
+) -> None:
+    """Persist an in-app notification for the employer dashboard."""
+    now = datetime.datetime.now().isoformat()
+    link = employer_dashboard_application_url(application_id)
+    title = f"New application: {job['title']}"
+    body = f"{applicant_name} applied for {job['title']} at {job['company']}."
+    db.execute(
+        """INSERT INTO notifications (
+            user_id, kind, title, body, link_url, application_id, created_at
+        ) VALUES (?, 'application', ?, ?, ?, ?, ?)""",
+        (employer_id, title, body, link, application_id, now),
+    )
+    db.commit()
+
+
 def notify_employer_new_application(db, *, job: dict, application_id: int, applicant: dict) -> None:
-    """Email the job owner's account. Never raises; logs SMTP failures."""
+    """In-app notification + email. Never raises; logs failures."""
     if not should_notify_employer(job):
         return
     employer = db.execute(
         "SELECT name, email FROM users WHERE id = ?",
         (job['employer_id'],),
     ).fetchone()
-    if not employer or not employer['email']:
+    if not employer:
+        return
+
+    applicant_name = applicant.get('name') or 'Applicant'
+
+    try:
+        create_employer_application_notification(
+            db,
+            employer_id=job['employer_id'],
+            application_id=application_id,
+            job=job,
+            applicant_name=applicant_name,
+        )
+    except Exception as e:
+        print(f"[apply] in-app notification error: {e}")
+
+    if not employer['email']:
         return
 
     app_row = db.execute(
@@ -42,14 +81,15 @@ def notify_employer_new_application(db, *, job: dict, application_id: int, appli
     try:
         from email_notifier import employer_cv_email_html, send_employer_new_application
 
+        dashboard_url = employer_dashboard_application_url(application_id)
         result = send_employer_new_application(
             employer['email'],
             employer['name'] or 'Employer',
-            applicant.get('name') or 'Applicant',
+            applicant_name,
             applicant.get('email') or '',
             job['title'],
             job['company'],
-            employer_dashboard_application_url(application_id),
+            dashboard_url,
             employer_cv_email_html(cv_link, has_resume),
         )
         if not result.get('success'):

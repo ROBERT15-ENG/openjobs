@@ -1184,6 +1184,63 @@ button {
   background: var(--color-primary-glow);
 }
 
+.employer-nav a {
+  position: relative;
+}
+
+.nav-unread-badge {
+  margin-left: auto;
+  min-width: 1.25rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-align: center;
+  background: var(--color-primary);
+  color: #000;
+}
+
+.notification-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.notification-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 1rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.notification-item.unread {
+  border-color: var(--color-primary);
+  background: var(--color-primary-glow);
+}
+
+.notification-body p {
+  margin: 0.35rem 0;
+  color: var(--color-text-muted);
+  font-size: var(--type-small);
+}
+
+.notification-time {
+  font-size: var(--type-caption);
+  color: var(--color-text-dim);
+}
+
+.notification-actions {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .employer-content {
   padding: 2rem;
   min-width: 0;

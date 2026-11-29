@@ -183,6 +183,17 @@ SCHEMA = {
         ('model',       'TEXT'),
         ('created_at',  'TEXT DEFAULT CURRENT_TIMESTAMP'),
     ],
+    'notifications': [
+        ('id',              'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('user_id',         'INTEGER NOT NULL REFERENCES users(id)'),
+        ('kind',            "TEXT NOT NULL DEFAULT 'application'"),
+        ('title',           'TEXT NOT NULL'),
+        ('body',            'TEXT'),
+        ('link_url',        'TEXT'),
+        ('application_id',  'INTEGER REFERENCES applications(id)'),
+        ('read_at',         'TEXT'),
+        ('created_at',      'TEXT DEFAULT CURRENT_TIMESTAMP'),
+    ],
 }
 
 # Constraints that cannot be expressed as a column declaration.
@@ -199,6 +210,7 @@ INDEXES = [
     ('idx_jobs_employer',       'jobs',         ['employer_id']),
     ('idx_applications_job',    'applications', ['job_id']),
     ('idx_applications_user',   'applications', ['user_id']),
+    ('idx_notifications_user',  'notifications',  ['user_id', 'read_at']),
 ]
 
 

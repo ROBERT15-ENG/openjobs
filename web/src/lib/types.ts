@@ -116,3 +116,14 @@ export type KanbanCard = {
 };
 
 export type KanbanBoard = Record<KanbanStage, KanbanCard[]>;
+
+export type AppNotification = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string | null;
+  link_url: string | null;
+  application_id: number | null;
+  read_at: string | null;
+  created_at: string;
+};

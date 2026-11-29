@@ -44,26 +44,44 @@ class NotifyEmployerTests(unittest.TestCase):
 
     @mock.patch('email_notifier.send_employer_new_application', return_value={'success': False, 'error': 'SMTP down'})
     def test_smtp_failure_does_not_raise(self, _send):
-        import sqlite3
+        import tempfile
+        import db_schema
+        from db import connect
 
-        con = sqlite3.connect(':memory:')
-        con.row_factory = sqlite3.Row
-        con.execute('CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT)')
-        con.execute('CREATE TABLE applications (id INTEGER PRIMARY KEY, cv_link TEXT, resume_text TEXT)')
-        con.execute("INSERT INTO users VALUES (1, 'Boss', 'boss@co.com')")
-        con.execute("INSERT INTO applications VALUES (7, NULL, 'resume body')")
-        job = {
-            'title': 'Dev',
-            'company': 'Co',
-            'employer_id': 1,
-            'apply_url': None,
-        }
-        notify_employer_new_application(
-            con,
-            job=job,
-            application_id=7,
-            applicant={'name': 'Sam', 'email': 'sam@test.com', 'cv_link': None, 'resume_text': 'x'},
-        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 't.db')
+            db_schema.init_db(path)
+            con = connect(path)
+            import datetime
+            now = datetime.datetime.now().isoformat()
+            con.execute("INSERT INTO users (name, email, role) VALUES ('Boss', 'boss@co.com', 'employer')")
+            con.execute("INSERT INTO users (name, email, role) VALUES ('Sam', 'sam@test.com', 'user')")
+            emp_id = con.execute("SELECT id FROM users WHERE email='boss@co.com'").fetchone()[0]
+            seeker_id = con.execute("SELECT id FROM users WHERE email='sam@test.com'").fetchone()[0]
+            con.execute(
+                "INSERT INTO jobs (title, company, employer_id, is_active, created_at) VALUES ('Dev', 'Co', ?, 1, ?)",
+                (emp_id, now),
+            )
+            job_id = con.execute('SELECT id FROM jobs').fetchone()[0]
+            con.execute(
+                "INSERT INTO applications (id, job_id, user_id, status) VALUES (7, ?, ?, 'pending')",
+                (job_id, seeker_id),
+            )
+            job = {
+                'title': 'Dev',
+                'company': 'Co',
+                'employer_id': emp_id,
+                'apply_url': None,
+            }
+            notify_employer_new_application(
+                con,
+                job=job,
+                application_id=7,
+                applicant={'name': 'Sam', 'email': 'sam@test.com', 'cv_link': None, 'resume_text': 'x'},
+            )
+            n = con.execute('SELECT COUNT(*) FROM notifications').fetchone()[0]
+            self.assertEqual(n, 1)
+            con.close()
 
     @mock.patch('email_notifier.send_employer_new_application')
     def test_skips_external_job(self, send):

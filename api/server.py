@@ -2235,6 +2235,65 @@ def employer_dashboard():
     })
 
 
+# ── In-app notifications (employer bell) ─────────────────────────────────────
+@app.route('/api/notifications', methods=['GET'])
+@require_auth
+def list_notifications():
+    db = get_db()
+    limit = min(request.args.get('limit', 50, type=int), 100)
+    unread_only = request.args.get('unread') == '1'
+    where = 'user_id = ?'
+    params: list = [request.user_id]
+    if unread_only:
+        where += ' AND read_at IS NULL'
+    rows = db.execute(
+        f"""SELECT id, kind, title, body, link_url, application_id, read_at, created_at
+            FROM notifications WHERE {where}
+            ORDER BY datetime(created_at) DESC LIMIT ?""",
+        params + [limit],
+    ).fetchall()
+    return jsonify({'notifications': [dict(r) for r in rows]})
+
+
+@app.route('/api/notifications/unread-count', methods=['GET'])
+@require_auth
+def notifications_unread_count():
+    db = get_db()
+    n = db.execute(
+        "SELECT COUNT(*) FROM notifications WHERE user_id = ? AND read_at IS NULL",
+        (request.user_id,),
+    ).fetchone()[0]
+    return jsonify({'unread': n})
+
+
+@app.route('/api/notifications/<int:notification_id>/read', methods=['PATCH'])
+@require_auth
+def mark_notification_read(notification_id):
+    db = get_db()
+    now = datetime.datetime.now().isoformat()
+    cur = db.execute(
+        "UPDATE notifications SET read_at = ? WHERE id = ? AND user_id = ?",
+        (now, notification_id, request.user_id),
+    )
+    db.commit()
+    if cur.rowcount == 0:
+        return jsonify({'error': 'Not found'}), 404
+    return jsonify({'success': True})
+
+
+@app.route('/api/notifications/read-all', methods=['POST'])
+@require_auth
+def mark_all_notifications_read():
+    db = get_db()
+    now = datetime.datetime.now().isoformat()
+    db.execute(
+        "UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL",
+        (now, request.user_id),
+    )
+    db.commit()
+    return jsonify({'success': True})
+
+
 @app.route('/api/employer/applications', methods=['GET'])
 @require_auth
 def employer_applications():

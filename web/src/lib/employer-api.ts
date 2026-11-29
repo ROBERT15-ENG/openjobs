@@ -1,5 +1,6 @@
 import { flaskFetch } from "./api";
 import type {
+  AppNotification,
   EmployerApplication,
   EmployerDashboard,
   KanbanBoard,
@@ -31,6 +32,28 @@ export async function getEmployerApplications(
   if (!res.ok) throw new Error(`GET /api/employer/applications ${res.status}`);
   const data = await res.json();
   return data.applications ?? [];
+}
+
+export async function getEmployerNotifications(
+  token: string,
+): Promise<AppNotification[]> {
+  const res = await flaskFetch("/api/notifications?limit=50", {
+    headers: authed(token),
+  });
+  if (!res.ok) throw new Error(`GET /api/notifications ${res.status}`);
+  const data = await res.json();
+  return data.notifications ?? [];
+}
+
+export async function getNotificationUnreadCount(
+  token: string,
+): Promise<number> {
+  const res = await flaskFetch("/api/notifications/unread-count", {
+    headers: authed(token),
+  });
+  if (!res.ok) return 0;
+  const data = await res.json();
+  return data.unread ?? 0;
 }
 
 export async function getKanban(
