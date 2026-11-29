@@ -1,6 +1,10 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
+import {
+  CONSENT_GRANTED_EVENT,
+  readStoredConsent,
+} from "@/lib/consent";
 import HouseAd from "./HouseAd";
 
 declare global {
@@ -12,7 +16,7 @@ declare global {
 type Placement = "search" | "job_detail";
 
 const MIN_HEIGHT: Record<Placement, number> = {
-  search: 120,
+  search: 210,
   job_detail: 280,
 };
 
@@ -20,6 +24,7 @@ type Props = {
   placement: Placement;
   clientId: string | null;
   slotId: string | null;
+  layoutKey: string | null;
 };
 
 function loadAdSenseScript(clientId: string): Promise<void> {
@@ -49,10 +54,16 @@ function loadAdSenseScript(clientId: string): Promise<void> {
   });
 }
 
-export default function AdSlot({ placement, clientId, slotId }: Props) {
+export default function AdSlot({
+  placement,
+  clientId,
+  slotId,
+  layoutKey,
+}: Props) {
   const variant = placement === "search" ? "in-feed" : "sidebar";
   const minHeight = MIN_HEIGHT[placement];
   const insRef = useRef<HTMLModElement>(null);
+  const [consentGranted, setConsentGranted] = useState(false);
   const [showHouse, setShowHouse] = useState(
     !clientId || !slotId,
   );
@@ -60,7 +71,14 @@ export default function AdSlot({ placement, clientId, slotId }: Props) {
   const reactId = useId();
 
   useEffect(() => {
-    if (!clientId || !slotId) {
+    setConsentGranted(readStoredConsent() === "granted");
+    const onGranted = () => setConsentGranted(true);
+    window.addEventListener(CONSENT_GRANTED_EVENT, onGranted);
+    return () => window.removeEventListener(CONSENT_GRANTED_EVENT, onGranted);
+  }, []);
+
+  useEffect(() => {
+    if (!clientId || !slotId || !consentGranted) {
       setShowHouse(true);
       return;
     }
@@ -117,9 +135,11 @@ export default function AdSlot({ placement, clientId, slotId }: Props) {
       if (pollTimer) clearInterval(pollTimer);
       clearTimeout(failSafe);
     };
-  }, [clientId, slotId]);
+  }, [clientId, slotId, consentGranted]);
 
-  const googleActive = Boolean(clientId && slotId && !showHouse);
+  const googleActive = Boolean(
+    clientId && slotId && consentGranted && !showHouse,
+  );
 
   return (
     <div className={`ad-slot ad-slot--${variant}`} style={{ minHeight }}>
@@ -128,7 +148,7 @@ export default function AdSlot({ placement, clientId, slotId }: Props) {
         {showHouse ? (
           <HouseAd variant={variant} />
         ) : null}
-        {clientId && slotId ? (
+        {clientId && slotId && consentGranted ? (
           <ins
             ref={insRef}
             className="adsbygoogle"
@@ -140,11 +160,11 @@ export default function AdSlot({ placement, clientId, slotId }: Props) {
             data-ad-client={clientId}
             data-ad-slot={slotId}
             data-ad-format={placement === "search" ? "fluid" : "auto"}
-            data-full-width-responsive={placement === "search" ? "true" : undefined}
+            data-full-width-responsive={
+              placement === "search" ? "true" : undefined
+            }
             data-ad-layout-key={
-              placement === "search"
-                ? process.env.NEXT_PUBLIC_ADSENSE_LAYOUT_KEY
-                : undefined
+              placement === "search" && layoutKey ? layoutKey : undefined
             }
           />
         ) : null}

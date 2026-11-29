@@ -60,8 +60,6 @@ export default async function JobPage({ params }: { params: Params }) {
         ← All jobs
       </Link>
 
-      <div className="job-detail-grid">
-        <div className="job-detail-main">
       <div className="detail-head">
         <div className="detail-logo" aria-hidden>
           {job.company?.charAt(0).toUpperCase() || "•"}
@@ -158,11 +156,9 @@ export default async function JobPage({ params }: { params: Params }) {
           </section>
         )}
       </div>
-        </div>
 
-        <aside className="job-detail-sidebar" aria-label="Advertisement">
-          <AdSlotServer placement="job_detail" />
-        </aside>
+      <div className="job-detail-ad-block" aria-label="Advertisement">
+        <AdSlotServer placement="job_detail" />
       </div>
     </article>
   );

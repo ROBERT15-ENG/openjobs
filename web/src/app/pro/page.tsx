@@ -2,9 +2,10 @@ import type { Metadata } from "next";
 import ProWaitlistForm from "@/components/pro/ProWaitlistForm";
 
 export const metadata: Metadata = {
-  title: "Openjobs Pro",
+  title: "Openjobs Pro (coming soon)",
   description:
-    "Openjobs Pro — search jobs that offer visa sponsorship. Coming soon; join the waitlist.",
+    "Openjobs Pro is a planned way to filter Australian roles that mention visa sponsorship. It is not live yet. Join the waitlist.",
+  robots: { index: false, follow: false },
 };
 
 export default function ProPage() {
@@ -14,8 +15,8 @@ export default function ProPage() {
         <p className="pro-eyebrow">Coming soon</p>
         <h1>Openjobs Pro</h1>
         <p className="pro-lede">
-          A dedicated way to find roles that mention visa sponsorship or employer
-          nomination — for people moving to Australia, Kenya, and beyond.
+          A dedicated way to find Australian roles that mention visa
+          sponsorship or employer nomination.
         </p>
       </header>
 

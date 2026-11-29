@@ -1,5 +1,7 @@
 /** Server-safe AdSense / ads.txt configuration (public env vars only). */
 
+import { isProductionSite } from "./site-env";
+
 export function getAdSenseClientId(): string | null {
   const id = process.env.NEXT_PUBLIC_ADSENSE_CLIENT?.trim();
   if (!id || !/^ca-pub-\d+$/i.test(id)) return null;
@@ -18,18 +20,25 @@ export function getAdSlotId(
 }
 
 export function isAdSenseConfigured(): boolean {
-  return getAdSenseClientId() !== null;
+  return isProductionSite() && getAdSenseClientId() !== null;
 }
 
-/** Whether this placement can attempt a Google ad (client + slot id). */
+/** Whether this placement can attempt a Google ad (prod + client + slot id). */
 export function canShowGoogleAd(placement: "search" | "job_detail"): boolean {
+  if (!isProductionSite()) return false;
   return (
     getAdSenseClientId() !== null && getAdSlotId(placement) !== null
   );
 }
 
+export function getInFeedLayoutKey(): string | null {
+  const key = process.env.NEXT_PUBLIC_ADSENSE_LAYOUT_KEY?.trim();
+  return key || null;
+}
+
 /** Publisher id for ads.txt (`pub-…`), from env or derived from ca-pub client id. */
 export function getAdsTxtPublisherId(): string | null {
+  if (!isProductionSite()) return null;
   const fromEnv = process.env.ADSENSE_PUBLISHER_ID?.trim();
   if (fromEnv && /^pub-\d+$/i.test(fromEnv)) return fromEnv.toLowerCase();
 

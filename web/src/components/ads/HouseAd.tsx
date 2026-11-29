@@ -14,12 +14,12 @@ export default function HouseAd({ variant }: { variant: Variant }) {
       <div className="house-ad-body">
         <p className="house-ad-kicker">Openjobs Pro</p>
         <h3 id={`house-ad-title-${variant}`} className="house-ad-title">
-          Find jobs with visa sponsorship
+          Coming soon: search roles that mention visa sponsorship
         </h3>
         <p className="house-ad-desc">
           {compact
-            ? "Filter roles that offer employer-sponsored visas. Pro is in development — join the waitlist for early access."
-            : "Openjobs Pro will help you search roles that advertise visa sponsorship or employer nomination. We are building it now; there is no paid signup yet."}
+            ? "We're building filters for listings that mention employer sponsorship or nomination. Pro isn't live yet. Join the waitlist for early access."
+            : "We're building filters for listings that mention employer sponsorship or nomination. Pro isn't live yet. Join the waitlist for early access."}
         </p>
         <Link className="btn btn-primary house-ad-cta" href="/pro">
           Learn about Pro
