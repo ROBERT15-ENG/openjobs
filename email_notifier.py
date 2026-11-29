@@ -181,22 +181,48 @@ def send_application_confirm(to_email: str, job_title: str, company: str) -> dic
 
 
 
-def send_employer_new_application(to_email: str, employer_name: str, applicant_name: str, job_title: str, company: str, job_url: str) -> dict:
-    """Notify employer that a new application has been received."""
+def send_employer_new_application(
+    to_email: str,
+    employer_name: str,
+    applicant_name: str,
+    applicant_email: str,
+    job_title: str,
+    company: str,
+    dashboard_url: str,
+    cv_html: str,
+) -> dict:
+    """Notify a signed-up employer about a new on-site application (no attachments)."""
     html_body = f"""
     <html><body style="font-family:Arial,sans-serif;background:#0f0f0f;color:#fff;padding:20px;">
         <div style="max-width:600px;margin:0 auto;">
-            <h1 style="color:#00d4ff;">📥 New Application Received</h1>
+            <h1 style="color:#00d4ff;">📥 New application</h1>
             <p>Hi <strong>{_safe(employer_name)}</strong>,</p>
-            <p><strong>{_safe(applicant_name)}</strong> just applied for <strong>{_safe(job_title)}</strong> at <strong>{_safe(company)}</strong>.</p>
+            <p><strong>{_safe(applicant_name)}</strong>
+               ({_safe(applicant_email)}) applied for
+               <strong>{_safe(job_title)}</strong> at <strong>{_safe(company)}</strong>.</p>
+            <p style="margin:16px 0;color:#ccc;">{cv_html}</p>
             <div style="margin:24px 0;">
-                <a href="{_safe(job_url)}" style="background:#00d4ff;color:#000;padding:12px 24px;text-decoration:none;border-radius:8px;font-weight:bold;">Review Application</a>
+                <a href="{_safe(dashboard_url)}" style="background:#00d4ff;color:#000;padding:12px 24px;text-decoration:none;border-radius:8px;font-weight:bold;">View in employer dashboard</a>
             </div>
-            <p style="color:#888;font-size:13px;">Log in to your OpenJobs dashboard to view the full application, resume, and move them through the hiring pipeline.</p>
+            <p style="color:#888;font-size:13px;">Open the dashboard to read the cover letter, resume, and move candidates through your pipeline.</p>
         </div>
     </body></html>
     """
-    return send_email(to_email, f"📥 New Application: {job_title}", html_body)
+    text = (
+        f"New application: {applicant_name} ({applicant_email}) for {job_title}. "
+        f"Dashboard: {dashboard_url}"
+    )
+    return send_email(to_email, f"📥 New application: {job_title}", html_body, text)
+
+
+def employer_cv_email_html(cv_link: str | None, has_resume_text: bool) -> str:
+    """Short CV note for employer mail — link only, never attach resume content."""
+    if cv_link and str(cv_link).strip():
+        safe = _safe(str(cv_link).strip())
+        return f'<strong>CV:</strong> <a href="{safe}" style="color:#00d4ff;">{safe}</a>'
+    if has_resume_text:
+        return "<strong>CV:</strong> Resume on file — open the dashboard to view (not attached to this email)."
+    return "<strong>CV:</strong> No resume or CV link was provided with this application."
 
 
 

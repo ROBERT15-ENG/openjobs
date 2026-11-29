@@ -71,6 +71,46 @@ class ApiSmokeTests(unittest.TestCase):
                 resp = robots_txt.get_robots_txt()
             self.assertIn(b'Allow: /', resp.get_data())
 
+    @unittest.mock.patch('server.notify_employer_new_application')
+    def test_quick_apply_calls_employer_notify(self, notify):
+        import datetime
+        import jwt
+        import server as server_mod
+        from db import connect
+
+        con = connect(os.environ['SQLITE_PATH'])
+        now = datetime.datetime.now().isoformat()
+        con.execute(
+            "INSERT INTO users (name, email, password_hash, role, email_confirmed) VALUES (?, ?, ?, ?, 1)",
+            ('Employer One', 'emp-smoke@example.com', 'x', 'employer'),
+        )
+        con.execute(
+            "INSERT INTO users (name, email, password_hash, role, email_confirmed) VALUES (?, ?, ?, ?, 1)",
+            ('Seeker', 'seek-smoke@example.com', 'x', 'user'),
+        )
+        emp_id = con.execute("SELECT id FROM users WHERE email='emp-smoke@example.com'").fetchone()[0]
+        seeker_id = con.execute("SELECT id FROM users WHERE email='seek-smoke@example.com'").fetchone()[0]
+        con.execute(
+            """INSERT INTO jobs (title, company, location, description, employer_id, is_active, created_at)
+               VALUES (?, ?, ?, ?, ?, 1, ?)""",
+            ('Role', 'Co', 'Sydney', 'Desc', emp_id, now),
+        )
+        job_id = con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        con.commit()
+        con.close()
+
+        token = jwt.encode(
+            {'user_id': seeker_id, 'role': 'user', 'email': 'seek-smoke@example.com'},
+            server_mod.JWT_SECRET,
+            algorithm='HS256',
+        )
+        r = self.client.post(
+            f'/api/apply/{job_id}',
+            headers={'Authorization': f'Bearer {token}'},
+        )
+        self.assertEqual(r.status_code, 200)
+        notify.assert_called_once()
+
     def test_robots_block_staging(self):
         with unittest.mock.patch.dict(os.environ, {'FLASK_ENV': 'staging'}, clear=False):
             from importlib import reload

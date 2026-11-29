@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from semantic_matcher import rank_jobs_for_resume
 from db import connect, resolve_sqlite_path
 from db_schema import init_db
+from employer_apply_notify import notify_employer_new_application
 from job_utils import (
     apply_url_from_description,
     featured_order_clause,
@@ -1215,10 +1216,14 @@ def quick_apply(job_id):
     db = get_db()
     user = db.execute("SELECT name, email, resume_text, kyc_status, cv_link FROM users WHERE id = ?",
                       (request.user_id,)).fetchone()
-    job = db.execute("SELECT title, company FROM jobs WHERE id = ? AND is_active = 1", (job_id,)).fetchone()
+    job = db.execute(
+        "SELECT id, title, company, employer_id, apply_url FROM jobs WHERE id = ? AND is_active = 1",
+        (job_id,),
+    ).fetchone()
 
     if not user or not job:
         return jsonify({'error': 'Not found'}), 404
+    job = dict(job)
 
     # Gate: no duplicate applications
     existing = db.execute("SELECT id FROM applications WHERE job_id = ? AND user_id = ?",
@@ -1231,13 +1236,9 @@ def quick_apply(job_id):
                "VALUES (?, ?, 'pending', ?, ?, ?, ?)",
                (job_id, request.user_id, datetime.datetime.now().isoformat(), cover,
                 user['resume_text'], user['cv_link']))
+    application_id = db.execute("SELECT last_insert_rowid()").fetchone()[0]
     db.execute("UPDATE jobs SET application_count = application_count + 1 WHERE id = ?", (job_id,))
     db.commit()
-
-    employer = db.execute(
-        "SELECT u.name, u.email FROM users u JOIN jobs j ON j.employer_id = u.id WHERE j.id = ?",
-        (job_id,)
-    ).fetchone()
 
     # Send confirmation to seeker
     try:
@@ -1246,20 +1247,12 @@ def quick_apply(job_id):
     except Exception as e:
         print(f"[apply] seeker confirmation error: {e}")
 
-    # Notify employer
-    try:
-        if employer and employer['email']:
-            from email_notifier import send_employer_new_application
-            send_employer_new_application(
-                employer['email'],
-                employer['name'] or 'Employer',
-                user['name'],
-                job['title'],
-                job['company'],
-                f"{APP_URL}/employer"
-            )
-    except Exception as e:
-        print(f"[apply] employer notification error: {e}")
+    notify_employer_new_application(
+        db,
+        job=job,
+        application_id=application_id,
+        applicant=dict(user),
+    )
 
     return jsonify({
         'success': True,
