@@ -92,6 +92,9 @@ SCHEMA = {
         ('cv_link',      'TEXT'),
         ('ats_score',    'REAL'),
         ('notes',        'TEXT'),
+        ('employer_notes',   'TEXT'),
+        ('employer_rating',  'INTEGER'),
+        ('seen_by_employer_at', 'TEXT'),
     ],
     'saved_jobs': [
         ('id',       'INTEGER PRIMARY KEY AUTOINCREMENT'),

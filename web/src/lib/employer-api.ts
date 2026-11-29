@@ -1,7 +1,7 @@
 import { flaskFetch } from "./api";
 import type {
   AppNotification,
-  EmployerApplication,
+  EmployerApplicationsResponse,
   EmployerDashboard,
   KanbanBoard,
 } from "./types";
@@ -25,13 +25,22 @@ export async function getEmployerDashboard(
 
 export async function getEmployerApplications(
   token: string,
-): Promise<EmployerApplication[]> {
-  const res = await flaskFetch("/api/employer/applications", {
+  search?: URLSearchParams,
+): Promise<EmployerApplicationsResponse> {
+  const qs = search?.toString();
+  const path = qs
+    ? `/api/employer/applications?${qs}`
+    : "/api/employer/applications";
+  const res = await flaskFetch(path, {
     headers: authed(token),
   });
   if (!res.ok) throw new Error(`GET /api/employer/applications ${res.status}`);
   const data = await res.json();
-  return data.applications ?? [];
+  return {
+    applications: data.applications ?? [],
+    stage_counts: data.stage_counts ?? {},
+    jobs: data.jobs ?? [],
+  };
 }
 
 export async function getEmployerNotifications(
@@ -66,5 +75,5 @@ export async function getKanban(
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GET /api/kanban/${jobId} ${res.status}`);
   const data = await res.json();
-  return data.board ?? null;
+  return (data.board ?? null) as KanbanBoard | null;
 }

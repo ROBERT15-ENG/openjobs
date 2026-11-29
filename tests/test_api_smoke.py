@@ -147,6 +147,63 @@ class ApiSmokeTests(unittest.TestCase):
             0,
         )
 
+    def test_employer_applications_filters_and_notes(self):
+        import datetime
+        import jwt
+        import server as server_mod
+        from db import connect
+
+        con = connect(os.environ['SQLITE_PATH'])
+        now = datetime.datetime.now().isoformat()
+        con.execute(
+            "INSERT INTO users (name, email, password_hash, role, email_confirmed) "
+            "VALUES ('Emp Apps', 'emp-apps@test.com', 'x', 'employer', 1)"
+        )
+        con.execute(
+            "INSERT INTO users (name, email, password_hash, role, email_confirmed, visa_status) "
+            "VALUES ('Seek One', 'seek1@test.com', 'x', 'user', 1, 'needs_sponsorship')"
+        )
+        emp_id = con.execute("SELECT id FROM users WHERE email='emp-apps@test.com'").fetchone()[0]
+        seek_id = con.execute("SELECT id FROM users WHERE email='seek1@test.com'").fetchone()[0]
+        con.execute(
+            """INSERT INTO jobs (title, company, location, description, employer_id, is_active, created_at)
+               VALUES (?, ?, ?, ?, ?, 1, ?)""",
+            ('Dev', 'Co', 'Nairobi', 'x', emp_id, now),
+        )
+        job_id = con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        con.execute(
+            """INSERT INTO applications (user_id, job_id, status, applied_at)
+               VALUES (?, ?, 'pending', ?)""",
+            (seek_id, job_id, now),
+        )
+        app_id = con.execute('SELECT last_insert_rowid()').fetchone()[0]
+        con.commit()
+        con.close()
+
+        token = jwt.encode(
+            {
+                'user_id': emp_id,
+                'role': 'employer',
+                'email': 'emp-apps@test.com',
+                'employer_id': emp_id,
+            },
+            server_mod.JWT_SECRET,
+            algorithm='HS256',
+        )
+        headers = {'Authorization': f'Bearer {token}'}
+        body = self.client.get('/api/employer/applications?visa_needed=1', headers=headers).get_json()
+        self.assertEqual(len(body['applications']), 1)
+        self.assertTrue(body['applications'][0]['is_new'])
+        self.assertIn('stage_counts', body)
+
+        patch = self.client.patch(
+            f'/api/applications/{app_id}',
+            headers=headers,
+            json={'employer_notes': 'Strong CV', 'employer_rating': 4, 'mark_seen': True},
+        )
+        self.assertEqual(patch.status_code, 200)
+        self.assertEqual(patch.get_json()['application']['employer_rating'], 4)
+
     def test_robots_block_staging(self):
         with unittest.mock.patch.dict(os.environ, {'FLASK_ENV': 'staging'}, clear=False):
             from importlib import reload

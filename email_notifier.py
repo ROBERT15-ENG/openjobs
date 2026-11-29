@@ -226,6 +226,32 @@ def employer_cv_email_html(cv_link: str | None, has_resume_text: bool) -> str:
 
 
 
+def send_interview_email(
+    to_email: str,
+    applicant_name: str,
+    job_title: str,
+    company: str,
+    *,
+    employer_name: str | None = None,
+) -> dict:
+    """Templated invite when employer moves candidate to interview (opt-in per move)."""
+    contact = f"<strong>{_safe(employer_name)}</strong> " if employer_name else ""
+    html_body = f"""
+    <html><body style="font-family:Arial,sans-serif;background:#0f0f0f;color:#fff;padding:20px;">
+        <div style="max-width:600px;margin:0 auto;">
+            <h1 style="color:#00d4ff;">Interview invitation</h1>
+            <p>Hi <strong>{_safe(applicant_name)}</strong>,</p>
+            <p>Great news — {contact}would like to invite you to interview for the <strong>{_safe(job_title)}</strong> role at <strong>{_safe(company)}</strong>.</p>
+            <p>Please keep an eye on your inbox; the hiring team will follow up with scheduling details shortly.</p>
+            <p>Good luck!</p>
+            <hr style="border-color:#333;margin:24px 0;">
+            <p style="color:#888;font-size:13px;">The {_safe(company)} Team via OpenJobs</p>
+        </div>
+    </body></html>
+    """
+    return send_email(to_email, f"Interview invitation: {job_title}", html_body)
+
+
 def send_rejection_email(to_email: str, applicant_name: str, job_title: str, company: str) -> dict:
     """Send a rejection notification when employer moves candidate to rejected."""
     html_body = f"""

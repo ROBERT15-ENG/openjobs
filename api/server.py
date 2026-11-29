@@ -28,6 +28,14 @@ from job_utils import (
     normalize_visa_sponsorship,
     validate_apply_url,
 )
+from application_stages import APPLICATION_STATUSES, EMPLOYER_STAGES, normalize_stage
+from employer_applications import (
+    applicant_needs_visa_sponsorship,
+    compute_stage_counts,
+    employer_row_dict,
+    sort_clause,
+    stage_filter_sql,
+)
 
 # SEO infrastructure
 from seo_utils import parse_job_slug, job_canonical_url, should_noindex
@@ -1265,6 +1273,42 @@ def _owns_job(db, job_id):
     job = db.execute("SELECT employer_id FROM jobs WHERE id=?", (job_id,)).fetchone()
     return bool(job) and (job['employer_id'] == request.employer_id or _is_admin())
 
+
+def _send_optional_candidate_email(db, app_id, new_status, send_flag):
+    """Optional templated email on rejected/interview; failures are logged only."""
+    if not send_flag or new_status not in ('rejected', 'interview'):
+        return
+    row = db.execute(
+        """SELECT u.email, u.name, j.title, j.company, eu.name AS employer_name
+           FROM applications a
+           JOIN users u ON u.id = a.user_id
+           JOIN jobs j ON j.id = a.job_id
+           LEFT JOIN users eu ON eu.id = j.employer_id
+           WHERE a.id = ?""",
+        (app_id,),
+    ).fetchone()
+    if not row or not row['email']:
+        return
+    try:
+        if new_status == 'rejected':
+            email_notifier.send_rejection_email(
+                row['email'],
+                row['name'] or 'Applicant',
+                row['title'],
+                row['company'],
+            )
+        else:
+            email_notifier.send_interview_email(
+                row['email'],
+                row['name'] or 'Applicant',
+                row['title'],
+                row['company'],
+                employer_name=row['employer_name'],
+            )
+    except Exception as e:
+        print(f"[pipeline] candidate email error: {e}")
+
+
 @app.route('/api/kanban/<int:job_id>', methods=['GET'])
 @require_auth
 def get_kanban(job_id):
@@ -1274,21 +1318,27 @@ def get_kanban(job_id):
         return jsonify({'error': 'Not found'}), 404
 
     apps = db.execute("""
-        SELECT a.id, a.status, a.applied_at, a.ats_score, a.cover_letter, a.resume_text,
-               u.name as applicant_name, u.email as applicant_email
+        SELECT a.id, a.status, a.applied_at, a.cover_letter, a.employer_notes, a.employer_rating,
+               a.seen_by_employer_at,
+               u.name as applicant_name, u.email as applicant_email, u.visa_status, u.preferred_location
         FROM applications a
         JOIN users u ON a.user_id = u.id
-        WHERE a.job_id = ?
+        WHERE a.job_id = ? AND COALESCE(a.status, '') != 'withdrawn'
         ORDER BY a.applied_at DESC
     """, (job_id,)).fetchall()
 
-    stages = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected']
-    board = {s: [] for s in stages}
+    board = {s: [] for s in EMPLOYER_STAGES}
     for a in apps:
-        stage = a['status'] if a['status'] in stages else 'applied'
-        board[stage].append(dict(a))
+        stage = normalize_stage(a['status'])
+        if stage not in board:
+            continue
+        board[stage].append(employer_row_dict(a))
 
-    return jsonify({'success': True, 'board': board})
+    return jsonify({
+        'success': True,
+        'board': board,
+        'stage_counts': {s: len(board[s]) for s in EMPLOYER_STAGES},
+    })
 
 
 @app.route('/api/kanban/<int:job_id>/move', methods=['POST'])
@@ -1301,36 +1351,26 @@ def move_kanban_card(job_id):
 
     data = request.json or {}
     app_id = data.get('application_id')
-    new_status = data.get('stage')
-    valid = ['applied', 'screening', 'interview', 'offer', 'hired', 'rejected']
-    if new_status not in valid:
-        return jsonify({'error': f'Invalid stage. Must be one of: {valid}'}), 400
+    new_status = normalize_stage(data.get('stage'))
+    if new_status not in EMPLOYER_STAGES:
+        return jsonify({'error': f'Invalid stage. Must be one of: {EMPLOYER_STAGES}'}), 400
+
+    row = db.execute(
+        "SELECT id FROM applications WHERE id = ? AND job_id = ?",
+        (app_id, job_id),
+    ).fetchone()
+    if not row:
+        return jsonify({'error': 'Application not found'}), 404
 
     now = datetime.datetime.now().isoformat()
-    db.execute("UPDATE applications SET status=?, updated_at=? WHERE id=? AND job_id=?",
-               (new_status, now, app_id, job_id))
-
-    # Send rejection email to seeker if moving to rejected
-    seeker_email = None
-    if new_status == 'rejected':
-        row = db.execute(
-            "SELECT u.email, u.name, j.title, j.company FROM applications a "
-            "JOIN users u ON u.id = a.user_id JOIN jobs j ON j.id = a.job_id WHERE a.id = ?",
-            (app_id,)
-        ).fetchone()
-        if row and row['email']:
-            seeker_email = row['email']
-            try:
-                from email_notifier import send_rejection_email
-                send_rejection_email(
-                    row['email'],
-                    row['name'] or 'Applicant',
-                    row['title'],
-                    row['company']
-                )
-            except Exception as e:
-                print(f"[kanban] rejection email error: {e}")
-
+    db.execute(
+        "UPDATE applications SET status=?, updated_at=?, seen_by_employer_at=COALESCE(seen_by_employer_at, ?) "
+        "WHERE id=? AND job_id=?",
+        (new_status, now, now, app_id, job_id),
+    )
+    _send_optional_candidate_email(
+        db, app_id, new_status, bool(data.get('send_candidate_email')),
+    )
     db.commit()
     return jsonify({'success': True, 'status': new_status})
 
@@ -2110,28 +2150,77 @@ def unsave_job():
     db.commit()
     return jsonify({'success': True})
 
-APPLICATION_STATUSES = ['pending', 'applied', 'reviewing', 'screening', 'interview',
-                        'offer', 'hired', 'rejected', 'withdrawn']
-
 @app.route('/api/applications/<int:app_id>', methods=['PATCH'])
 @require_auth
 def update_application(app_id):
     """Employers (job owner) and admins may set any status; the applicant may only withdraw."""
     data = request.json or {}
     new_status = data.get('status')
-    if new_status not in APPLICATION_STATUSES:
-        return jsonify({'error': f'Invalid status. Must be one of: {APPLICATION_STATUSES}'}), 400
     db = get_db()
     row, is_applicant, is_owner = _application_access(db, app_id)
     if not row:
         return jsonify({'error': 'Application not found'}), 404
-    if not (is_owner or _is_admin() or (is_applicant and new_status == 'withdrawn')):
+
+    if new_status is not None:
+        if new_status not in APPLICATION_STATUSES:
+            return jsonify({'error': f'Invalid status. Must be one of: {APPLICATION_STATUSES}'}), 400
+        if not (is_owner or _is_admin() or (is_applicant and new_status == 'withdrawn')):
+            return jsonify({'error': 'Not authorized to update this application'}), 403
+
+    employer_fields = ('employer_notes', 'employer_rating', 'mark_seen', 'send_candidate_email')
+    if is_applicant and not (is_owner or _is_admin()):
+        if any(k in data for k in employer_fields):
+            return jsonify({'error': 'Not authorized'}), 403
+        if new_status != 'withdrawn':
+            return jsonify({'error': 'Applicants may only withdraw'}), 403
+    elif not (is_owner or _is_admin()):
         return jsonify({'error': 'Not authorized to update this application'}), 403
-    db.execute('UPDATE applications SET status = ?, updated_at = ? WHERE id = ?',
-               (new_status, datetime.datetime.now().isoformat(), app_id))
+
+    now = datetime.datetime.now().isoformat()
+    sets = []
+    params = []
+    if new_status is not None:
+        sets.append('status = ?')
+        params.append(new_status)
+    if is_owner or _is_admin():
+        if 'employer_notes' in data:
+            sets.append('employer_notes = ?')
+            params.append(data.get('employer_notes'))
+        if 'employer_rating' in data:
+            rating = data.get('employer_rating')
+            if rating is not None:
+                try:
+                    rating = int(rating)
+                except (TypeError, ValueError):
+                    return jsonify({'error': 'employer_rating must be 1–5'}), 400
+                if rating < 1 or rating > 5:
+                    return jsonify({'error': 'employer_rating must be 1–5'}), 400
+            sets.append('employer_rating = ?')
+            params.append(rating)
+        if data.get('mark_seen'):
+            sets.append('seen_by_employer_at = ?')
+            params.append(now)
+    if not sets:
+        return jsonify({'error': 'No updates provided'}), 400
+    sets.append('updated_at = ?')
+    params.append(now)
+    params.append(app_id)
+    db.execute(f"UPDATE applications SET {', '.join(sets)} WHERE id = ?", params)
+    if new_status is not None and (is_owner or _is_admin()):
+        _send_optional_candidate_email(
+            db, app_id, new_status, bool(data.get('send_candidate_email')),
+        )
     db.commit()
-    updated = db.execute('SELECT * FROM applications WHERE id = ?', (app_id,)).fetchone()
-    return jsonify({'success': True, 'application': dict(updated)})
+    updated = db.execute(
+        """SELECT a.*, j.title AS job_title, j.company, u.name AS applicant_name, u.email AS applicant_email,
+                  u.visa_status, u.preferred_location, u.county
+           FROM applications a
+           JOIN jobs j ON j.id = a.job_id
+           LEFT JOIN users u ON u.id = a.user_id
+           WHERE a.id = ?""",
+        (app_id,),
+    ).fetchone()
+    return jsonify({'success': True, 'application': employer_row_dict(updated)})
 
 @app.route('/api/applications/<int:app_id>', methods=['DELETE'])
 @require_auth
@@ -2298,26 +2387,147 @@ def mark_all_notifications_read():
 @require_auth
 def employer_applications():
     emp_id = request.employer_id
-    status = request.args.get('status', 'all')
+    stage = request.args.get('stage', request.args.get('status', 'all'))
+    job_id = request.args.get('job_id', type=int)
+    q = (request.args.get('q') or '').strip()
+    sort = request.args.get('sort', 'newest')
+    location = (request.args.get('location') or '').strip()
+    visa_needed = request.args.get('visa_needed', '').lower() in ('1', 'true', 'yes')
+
     db = get_db()
-    job_ids = [j['id'] for j in db.execute(
-        "SELECT id FROM jobs WHERE employer_id = ? AND is_active = 1", (emp_id,)
-    ).fetchall()]
+    job_rows = db.execute(
+        "SELECT id, title FROM jobs WHERE employer_id = ? AND is_active = 1 ORDER BY title",
+        (emp_id,),
+    ).fetchall()
+    job_ids = [j['id'] for j in job_rows]
     if not job_ids:
-        return jsonify({'applications': []})
+        return jsonify({
+            'applications': [],
+            'stage_counts': {s: 0 for s in EMPLOYER_STAGES},
+            'jobs': [],
+        })
+    if job_id and job_id not in job_ids:
+        return jsonify({'error': 'Job not found'}), 404
+
     ph = ','.join('?' * len(job_ids))
-    qry = f"""SELECT a.*, j.title as job_title, j.company, u.name as applicant_name, u.email as applicant_email
-               FROM applications a
-               JOIN jobs j ON a.job_id = j.id
-               LEFT JOIN users u ON a.user_id = u.id
-               WHERE a.job_id IN ({ph})"""
-    params = list(job_ids)  # copy so we can safely append
-    if status != 'all':
-        qry += " AND a.status = ?"
-        params.append(status)
-    qry += " ORDER BY a.applied_at DESC"
+    qry = f"""SELECT a.*, j.title as job_title, j.company, u.name as applicant_name, u.email as applicant_email,
+                     u.visa_status, u.preferred_location, u.county
+              FROM applications a
+              JOIN jobs j ON a.job_id = j.id
+              LEFT JOIN users u ON a.user_id = u.id
+              WHERE a.job_id IN ({ph})"""
+    params: list = list(job_ids)
+    if job_id:
+        qry += " AND a.job_id = ?"
+        params.append(job_id)
+    frag, extra = stage_filter_sql(stage)
+    qry += frag
+    params.extend(extra)
+    if q:
+        qry += " AND (LOWER(COALESCE(u.name,'')) LIKE ? OR LOWER(COALESCE(u.email,'')) LIKE ?)"
+        like = f"%{q.lower()}%"
+        params.extend([like, like])
+    if location:
+        qry += (
+            " AND (LOWER(COALESCE(u.preferred_location,'')) LIKE ? "
+            "OR LOWER(COALESCE(u.county,'')) LIKE ? OR LOWER(COALESCE(j.location,'')) LIKE ?)"
+        )
+        loc = f"%{location.lower()}%"
+        params.extend([loc, loc, loc])
+    qry += sort_clause(sort)
     apps = db.execute(qry, params).fetchall()
-    return jsonify({'applications': [dict(a) for a in apps]})
+    rows = [employer_row_dict(a) for a in apps]
+    if visa_needed:
+        rows = [r for r in rows if r.get('visa_needs_sponsorship')]
+
+    all_for_counts = db.execute(
+        f"""SELECT a.status FROM applications a
+            JOIN jobs j ON a.job_id = j.id
+            WHERE a.job_id IN ({ph})""",
+        job_ids,
+    ).fetchall()
+    stage_counts = compute_stage_counts([dict(r) for r in all_for_counts])
+
+    return jsonify({
+        'applications': rows,
+        'stage_counts': stage_counts,
+        'jobs': [{'id': j['id'], 'title': j['title']} for j in job_rows],
+    })
+
+
+@app.route('/api/employer/applications/bulk-status', methods=['POST'])
+@require_auth
+def employer_applications_bulk_status():
+    data = request.json or {}
+    app_ids = data.get('application_ids') or []
+    new_status = normalize_stage(data.get('status'))
+    if not app_ids or not isinstance(app_ids, list):
+        return jsonify({'error': 'application_ids required'}), 400
+    if new_status not in EMPLOYER_STAGES:
+        return jsonify({'error': f'Invalid status. Must be one of: {EMPLOYER_STAGES}'}), 400
+    emp_id = request.employer_id
+    db = get_db()
+    now = datetime.datetime.now().isoformat()
+    send_mail = bool(data.get('send_candidate_email'))
+    updated = 0
+    for app_id in app_ids:
+        try:
+            app_id = int(app_id)
+        except (TypeError, ValueError):
+            continue
+        row = db.execute(
+            """SELECT a.id FROM applications a
+               JOIN jobs j ON j.id = a.job_id
+               WHERE a.id = ? AND j.employer_id = ?""",
+            (app_id, emp_id),
+        ).fetchone()
+        if not row:
+            continue
+        db.execute(
+            "UPDATE applications SET status=?, updated_at=?, seen_by_employer_at=COALESCE(seen_by_employer_at, ?) "
+            "WHERE id=?",
+            (new_status, now, now, app_id),
+        )
+        _send_optional_candidate_email(db, app_id, new_status, send_mail)
+        updated += 1
+    db.commit()
+    return jsonify({'success': True, 'updated': updated, 'status': new_status})
+
+
+@app.route('/api/employer/applications/mark-seen', methods=['POST'])
+@require_auth
+def employer_applications_mark_seen():
+    data = request.json or {}
+    app_ids = data.get('application_ids')
+    emp_id = request.employer_id
+    db = get_db()
+    now = datetime.datetime.now().isoformat()
+    if app_ids:
+        updated = 0
+        for app_id in app_ids:
+            try:
+                app_id = int(app_id)
+            except (TypeError, ValueError):
+                continue
+            cur = db.execute(
+                """UPDATE applications SET seen_by_employer_at = ?
+                   WHERE id = ? AND seen_by_employer_at IS NULL AND job_id IN (
+                     SELECT id FROM jobs WHERE employer_id = ?
+                   )""",
+                (now, app_id, emp_id),
+            )
+            updated += cur.rowcount
+        db.commit()
+        return jsonify({'success': True, 'updated': updated})
+    cur = db.execute(
+        """UPDATE applications SET seen_by_employer_at = ?
+           WHERE seen_by_employer_at IS NULL AND job_id IN (
+             SELECT id FROM jobs WHERE employer_id = ?
+           )""",
+        (now, emp_id),
+    )
+    db.commit()
+    return jsonify({'success': True, 'updated': cur.rowcount})
 
 
 # ── RESUME TEXT EXTRACTION ─────────────────────────────────────────────────

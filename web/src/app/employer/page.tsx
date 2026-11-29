@@ -18,7 +18,7 @@ export const metadata: Metadata = { title: "Overview" };
 
 export default async function EmployerOverview() {
   const [token, user] = await Promise.all([getToken(), getSessionUser()]);
-  const [dash, applications] = await Promise.all([
+  const [dash, appsData] = await Promise.all([
     getEmployerDashboard(token!),
     getEmployerApplications(token!),
   ]);
@@ -26,7 +26,7 @@ export default async function EmployerOverview() {
   // The dashboard's recent_applications rows lack applicant names —
   // join them in from the applications endpoint.
   const nameById = new Map(
-    applications.map((a) => [a.id, a.applicant_name ?? "Unknown"]),
+    appsData.applications.map((a) => [a.id, a.applicant_name ?? "Unknown"]),
   );
   const recent = dash.recent_applications.slice(0, 8);
 

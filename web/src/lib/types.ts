@@ -84,38 +84,51 @@ export type EmployerApplication = {
   user_id: number | null;
   job_id: number;
   status: string;
+  stage?: string;
   applied_at: string;
   cover_letter?: string | null;
   cv_link?: string | null;
-  ats_score?: number | null;
+  employer_notes?: string | null;
+  employer_rating?: number | null;
+  seen_by_employer_at?: string | null;
+  is_new?: boolean;
   job_title: string;
   company: string;
   applicant_name: string | null;
   applicant_email: string | null;
+  visa_status?: string | null;
+  visa_needs_sponsorship?: boolean;
+  preferred_location?: string | null;
+  county?: string | null;
 };
 
-export const KANBAN_STAGES = [
-  "applied",
-  "screening",
-  "interview",
-  "offer",
-  "hired",
-  "rejected",
-] as const;
+export type EmployerApplicationsResponse = {
+  applications: EmployerApplication[];
+  stage_counts: Record<string, number>;
+  jobs: { id: number; title: string }[];
+};
 
-export type KanbanStage = (typeof KANBAN_STAGES)[number];
+export {
+  EMPLOYER_STAGES as KANBAN_STAGES,
+  type EmployerStage as KanbanStage,
+} from "@/lib/application-stages";
+
+import type { EmployerStage } from "@/lib/application-stages";
 
 export type KanbanCard = {
   id: number;
   status: string;
+  stage?: string;
   applied_at: string;
-  ats_score: number | null;
   cover_letter: string | null;
   applicant_name: string;
   applicant_email: string;
+  employer_notes?: string | null;
+  employer_rating?: number | null;
+  is_new?: boolean;
 };
 
-export type KanbanBoard = Record<KanbanStage, KanbanCard[]>;
+export type KanbanBoard = Record<EmployerStage, KanbanCard[]>;
 
 export type AppNotification = {
   id: number;

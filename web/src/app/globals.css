@@ -1547,12 +1547,16 @@ button {
   flex-shrink: 0;
 }
 
-.dot-applied { background: #6b6b80; }
-.dot-screening { background: #60a5fa; }
+.dot-pending { background: #6b6b80; }
+.dot-reviewing { background: #60a5fa; }
+.dot-shortlisted { background: #38bdf8; }
 .dot-interview { background: #c084fc; }
 .dot-offer { background: var(--color-primary); }
 .dot-hired { background: #4ade80; }
 .dot-rejected { background: #f87171; }
+/* legacy */
+.dot-applied { background: #6b6b80; }
+.dot-screening { background: #60a5fa; }
 
 .kanban-card {
   background: var(--color-bg);
@@ -1599,6 +1603,184 @@ button {
 .kanban-move {
   margin-left: auto;
   max-width: 100px;
+}
+
+.kanban-card-new {
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.kanban-new-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #fbbf24;
+  margin-bottom: 0.35rem;
+}
+
+.kanban-rating {
+  font-size: var(--type-caption);
+  color: #fbbf24;
+  margin-bottom: 0.35rem;
+}
+
+.stage-counts-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  align-items: center;
+}
+
+.stage-count-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  font-size: var(--type-caption);
+  font-weight: 600;
+  cursor: pointer;
+  color: var(--color-text-muted);
+}
+
+.stage-count-chip.active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.stage-count-chip.readonly {
+  cursor: default;
+}
+
+.stage-count-num {
+  background: var(--color-bg);
+  border-radius: 6px;
+  padding: 0 0.35rem;
+  font-size: 11px;
+}
+
+.apps-filter-bar {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+  align-items: center;
+}
+
+.apps-check-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: var(--type-caption);
+  white-space: nowrap;
+}
+
+.apps-new-pill {
+  margin-left: auto;
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border-radius: 999px;
+  padding: 0.25rem 0.65rem;
+  font-size: var(--type-caption);
+  font-weight: 700;
+}
+
+.apps-row-new {
+  background: rgba(245, 158, 11, 0.06);
+}
+
+.apps-new-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fbbf24;
+  margin-right: 0.35rem;
+  vertical-align: middle;
+}
+
+.apps-muted {
+  color: var(--color-text-muted);
+  font-size: var(--type-caption);
+}
+
+.bulk-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-card);
+  font-size: var(--type-small);
+}
+
+.rating-select {
+  max-width: 72px;
+  font-size: var(--type-caption);
+}
+
+.apps-notes-row td {
+  background: var(--color-bg);
+  padding: 1rem !important;
+}
+
+.visa-chip-sm {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.15);
+  color: #38bdf8;
+  margin-top: 0.25rem;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2000;
+  padding: 1rem;
+}
+
+.modal-card {
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  padding: 1.25rem 1.5rem;
+  max-width: 420px;
+  width: 100%;
+}
+
+.modal-card h3 {
+  margin: 0 0 0.5rem;
+}
+
+.modal-sub {
+  color: var(--color-text-muted);
+  font-size: var(--type-small);
+  margin-bottom: 1.25rem;
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+.status-shortlisted {
+  background: rgba(56, 189, 248, 0.12);
+  color: #38bdf8;
 }
 
 /* Alerts */

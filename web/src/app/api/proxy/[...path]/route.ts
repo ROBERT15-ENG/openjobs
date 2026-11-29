@@ -7,12 +7,18 @@ import { getToken } from "@/lib/session";
  *  from the httpOnly cookie. Only allowlisted method+path pairs forward —
  *  this must not become an open proxy. */
 const ALLOW: Record<string, RegExp[]> = {
-  GET: [/^notifications\/unread-count$/, /^notifications$/],
+  GET: [
+    /^notifications\/unread-count$/,
+    /^notifications$/,
+    /^employer\/applications$/,
+  ],
   POST: [
     /^jobs$/,
     /^jobs\/\d+\/feature$/,
     /^kanban\/\d+\/move$/,
     /^notifications\/read-all$/,
+    /^employer\/applications\/bulk-status$/,
+    /^employer\/applications\/mark-seen$/,
   ],
   PATCH: [
     /^jobs\/\d+$/,
