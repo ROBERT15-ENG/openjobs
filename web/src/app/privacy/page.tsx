@@ -39,18 +39,16 @@ export default function PrivacyPage() {
         <strong>Kinds of decisions these programs make or assist.</strong>
       </p>
       <ul>
-        <li>
-          Extract skills and a short structured summary from your CV, which may
-          update the skills on your profile.
-        </li>
+        <li>Extract skills from your CV and save them to your profile.</li>
         <li>
           Score and rank job listings against your CV, and show you a short list
           of recommended jobs (up to four on your dashboard, or up to twenty on
-          our recommendations feed). A score is a 0–100 estimate of skill fit. We
-          first look for overlapping skills (including common abbreviations,
-          such as JS for JavaScript). If the overlap is only partial, a local
-          language model (Ollama) may re-score that listing and add a short
-          comment on fit.
+          our recommendations feed). If you have uploaded a CV, each listing gets
+          a 0–100 estimate of skill fit. If you have not, jobs are ranked by how
+          many of your profile skills they list. We first look for overlapping
+          skills (including common abbreviations, such as JS for JavaScript). If
+          the overlap is only partial, a local language model (Ollama) may
+          re-score that listing and add a short comment on fit.
         </li>
         <li>
           These tools do <strong>not</strong> automatically hire you, reject an
@@ -66,14 +64,13 @@ export default function PrivacyPage() {
       <p>
         <strong>Your rights and choices.</strong> You should not be subject to a
         decision based solely on automated processing that has a legal or
-        similarly significant effect on you (Kenya Data Protection Act s.35). You
-        may ask us for more meaningful information about the logic involved,
-        object to this processing, request a human review, or opt out of AI
-        matching. Email{" "}
-        <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a> or use Profile →{" "}
-        <Link href="/settings/privacy">Privacy &amp; data</Link>. Opting out does
-        not, by itself, delete your account or withdraw an application already
-        sent to an employer.
+        similarly significant effect on you (Kenya Data Protection Act s.35). To
+        ask for more meaningful information about the logic involved, object to
+        this processing, or request a human review, email{" "}
+        <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. You can turn off
+        AI matching at any time in your account&apos;s privacy settings. Opting
+        out does not, by itself, delete your account or withdraw an application
+        already sent to an employer.
       </p>
       <p>
         <strong>Where this runs.</strong> Matching is configured to use Ollama on
