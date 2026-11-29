@@ -20,6 +20,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'api'))
 from db import connect, resolve_sqlite_path
+from ollama_locality import assert_ollama_local, normalize_ollama_base, ollama_url_permitted
 
 DB_PATH = resolve_sqlite_path()
 
@@ -28,7 +29,14 @@ AI_ENABLED = os.environ.get('JOBSEEK_AI_ENABLED', 'true').lower() == 'true'
 
 # Ollama endpoint - only configure if AI enabled
 if AI_ENABLED:
-    OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434/api/generate')
+    _base = normalize_ollama_base(os.environ.get('OLLAMA_URL', 'http://127.0.0.1:11434'))
+    try:
+        assert_ollama_local(_base)
+    except RuntimeError as e:
+        if os.environ.get('FLASK_ENV') == 'production':
+            raise
+        print(f"[ai_matcher] {e}")
+    OLLAMA_URL = f"{_base}/api/generate"
     DEFAULT_MODEL = os.environ.get('OLLAMA_MODEL', 'gemma3:4b')
 
 
@@ -62,6 +70,8 @@ def call_ollama(prompt: str, model: str = None, endpoint: str = 'general') -> st
     """Call Ollama for AI processing"""
     if not AI_ENABLED:
         return json.dumps({"error": "AI disabled"})
+    if not ollama_url_permitted(OLLAMA_URL.replace('/api/generate', '')):
+        return json.dumps({"error": "Ollama remote endpoints are disabled"})
     
     if model is None:
         model = DEFAULT_MODEL

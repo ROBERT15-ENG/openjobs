@@ -45,6 +45,8 @@ export type SessionUser = {
   company?: string | null;
   preferred_location?: string | null;
   created_at?: string;
+  marketing_consent?: number | boolean;
+  ai_matching_enabled?: number | boolean;
 };
 
 /* ── Employer side ── */

@@ -250,6 +250,10 @@
         <!-- File Upload -->
         <div class="form-group">
           <label class="form-label">Resume / CV</label>
+          <label class="checkbox-row" style="display:flex;align-items:flex-start;gap:0.5rem;margin-bottom:0.75rem;font-size:0.85rem;color:var(--text-muted)">
+            <input type="checkbox" id="aiMatchingConsent" checked style="margin-top:0.2rem">
+            <span>I consent to automated tools (including local Ollama on our server) reading my CV to extract skills and suggest job matches. Uncheck to upload without AI — your CV is still stored for applications.</span>
+          </label>
           <div class="file-drop" id="fileDrop" onclick="document.getElementById('resumeFile').click()">
             <input type="file" id="resumeFile" accept=".pdf,.doc,.docx" onchange="handleFile(this)">
             <div class="icon">📄</div>
@@ -431,6 +435,8 @@
       if (file) {
         const formData = new FormData();
         formData.append('file', file);
+        const aiOn = document.getElementById('aiMatchingConsent')?.checked;
+        if (aiOn) formData.append('ai_matching_consent', '1');
         const authHeader = localStorage.getItem('token') || '';
         const uploadRes = await fetch('/api/resume/upload', {
           method: 'POST',

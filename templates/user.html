@@ -281,7 +281,7 @@
     <!-- Recommended Jobs -->
     <div class="card">
       <div class="card-header">
-        <div class="card-title">🎯 Jobs For You</div>
+        <div class="card-title">🎯 Jobs For You <span style="font-size:0.65rem;font-weight:500;color:var(--text-muted)">(advisory scores)</span></div>
         <button class="tab" style="padding:0.4rem 0.875rem;font-size:0.8rem;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text-muted)" onclick="switchTab('recommendations')">See All →</button>
       </div>
       <div class="rec-grid" id="recJobs"><div class="empty-state"><div class="emoji">⏳</div><h3>Loading recommendations...</h3></div></div>
@@ -315,7 +315,8 @@
 
   <!-- ── RECOMMENDATIONS ── -->
   <div class="tab-content" id="tab-recommendations">
-    <div style="margin-bottom:1.5rem;font-weight:700;font-size:1rem;">🎯 Jobs Matched To Your Profile</div>
+    <div style="margin-bottom:0.5rem;font-weight:700;font-size:1rem;">🎯 Jobs Matched To Your Profile</div>
+    <p style="font-size:0.8rem;color:var(--text-muted);margin-bottom:1rem;">Match scores are <strong>advisory only</strong> (0–100 skill-fit estimate). They do not auto-apply or reject you. Use Profile → Privacy &amp; data (tab below) or <a href="/privacy#ai" style="color:var(--primary)">Privacy Policy §4</a> for opt-out and human review.</p>
     <div class="rec-grid" id="allRecJobs"><div class="empty-state"><div class="emoji">⏳</div><h3>Loading...</h3></div></div>
   </div>
 
@@ -395,6 +396,14 @@
       </div>
     </div>
 
+    <div class="card" style="margin-top:1rem">
+      <div class="card-header"><div class="card-title">🔒 Privacy &amp; data</div></div>
+      <label style="display:flex;align-items:flex-start;gap:0.5rem;font-size:0.85rem;color:var(--text-muted);margin-bottom:0.75rem">
+        <input type="checkbox" id="aiMatchingEnabled" checked style="margin-top:0.2rem" onchange="saveAiMatchingPref()">
+        <span>Use AI matching on my CV (local Ollama). Scores are advisory only. Uncheck for skill-overlap ranking without AI.</span>
+      </label>
+      <p style="font-size:0.8rem;color:var(--text-muted)">Human review or objection: email privacy contact in our <a href="/privacy#ai" style="color:var(--primary)">Privacy Policy</a> §4.</p>
+    </div>
     <button class="btn-save-profile" onclick="saveProfile()">💾 Save Profile</button>
   </div>
 </div>
@@ -445,7 +454,27 @@
     }
   }
 
+  async function saveAiMatchingPref() {
+    const el = document.getElementById('aiMatchingEnabled');
+    try {
+      await fetch('/api/account/privacy', {
+        method: 'PATCH',
+        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ai_matching_enabled: !!el?.checked })
+      });
+    } catch (e) { console.warn('privacy prefs', e); }
+  }
+
   function loadUserProfile() {
+    fetch('/api/auth/me', { headers: authHeaders() })
+      .then(r => r.ok ? r.json() : null)
+      .then(data => {
+        const u = data?.user;
+        if (u && document.getElementById('aiMatchingEnabled')) {
+          const on = u.ai_matching_enabled !== 0 && u.ai_matching_enabled !== false;
+          document.getElementById('aiMatchingEnabled').checked = on;
+        }
+      });
     fetch('/api/user/profile', { headers: authHeaders() })
       .then(r => r.ok ? r.json() : null)
       .then(data => {
@@ -545,10 +574,12 @@
 
   function recCardHtml(j) {
     const salary = formatSalaryRange(j.salary_min, j.salary_max);
+    const score = j.match_score != null ? `<span class="rec-tag" title="Advisory only — not used to auto-apply or reject">${j.match_score}% fit (advisory)</span>` : '';
     return `
       <div class="rec-card" onclick="window.location.href='/?job=${j.id}'">
         <div class="rec-top">
           <div class="rec-title">${escHtml(j.title)}</div>
+          ${score}
         </div>
         <div class="rec-company">${escHtml(j.company)} · ${escHtml(j.location)}</div>
         ${salary ? `<div class="rec-salary">${salary}</div>` : ''}
@@ -583,6 +614,24 @@
 
     if (name === 'saved') loadSavedJobs();
     if (name === 'applications') renderApplications();
+    if (name === 'recommendations') loadRecommendationsFeed();
+  }
+
+  async function loadRecommendationsFeed() {
+    const el = document.getElementById('allRecJobs');
+    try {
+      const res = await fetch('/api/recommendations', { headers: authHeaders() });
+      if (!res.ok) throw new Error('unavailable');
+      const data = await res.json();
+      const jobs = data.recommendations || [];
+      if (!jobs.length) {
+        el.innerHTML = '<div class="empty-state"><div class="emoji">🎯</div><h3>No recommendations yet</h3><p>Upload a CV or add skills to your profile</p></div>';
+        return;
+      }
+      el.innerHTML = jobs.slice(0, 20).map(j => recCardHtml(j)).join('');
+    } catch {
+      el.innerHTML = '<div class="empty-state"><div class="emoji">⚠️</div><h3>Could not load recommendations</h3></div>';
+    }
   }
 
   async function loadSavedJobs() {

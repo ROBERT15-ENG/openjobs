@@ -21,6 +21,11 @@ export default async function Header() {
         <div className="header-actions">
           {user ? (
             <>
+              {user.role !== "employer" && (
+                <Link href="/settings/privacy" className="btn btn-ghost">
+                  Privacy &amp; data
+                </Link>
+              )}
               <span className="user-chip" title={user.email}>
                 {user.name}
               </span>

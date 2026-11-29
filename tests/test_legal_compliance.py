@@ -59,6 +59,19 @@ class LegalComplianceTests(unittest.TestCase):
         )
         self.assertEqual(r.status_code, 400)
 
+    def test_privacy_patch_ai_matching(self):
+        reg = self._register('aipref@example.com')
+        token = json.loads(reg.data)['token']
+        headers = {'Authorization': f"Bearer {token}", 'Content-Type': 'application/json'}
+        patched = self.client.patch(
+            '/api/account/privacy',
+            headers=headers,
+            json={'ai_matching_enabled': False},
+        )
+        self.assertEqual(patched.status_code, 200)
+        body = json.loads(patched.data)
+        self.assertFalse(body.get('ai_matching_enabled'))
+
     def test_export_and_delete_account(self):
         reg = self._register()
         self.assertEqual(reg.status_code, 201)
