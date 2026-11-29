@@ -15,8 +15,9 @@ export default async function EditJobPage({
   const jobId = Number(id);
   if (!Number.isInteger(jobId) || jobId <= 0) notFound();
 
-  const job = await getJob(jobId);
-  if (!job) notFound();
+  const result = await getJob(jobId, { includeClosed: true });
+  if (result.status !== "ok") notFound();
+  const job = result.job;
 
   return (
     <>

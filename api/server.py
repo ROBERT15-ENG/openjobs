@@ -24,6 +24,8 @@ from db_schema import init_db
 # SEO infrastructure
 from seo_utils import parse_job_slug, job_canonical_url, should_noindex
 from seo_utils import job_listing_jsonld, breadcrumbs_jsonld
+from job_visibility import active_job_where, job_publication_status
+from job_dates import infer_date_posted
 from robots_txt import get_robots_txt
 from sitemap_generator import get_sitemap_index, get_sitemap_static, get_sitemap_jobs
 
@@ -832,8 +834,9 @@ def get_jobs():
 
     # Build query
     now = datetime.datetime.now().isoformat()
-    where = ["is_active = 1", "(expires_at IS NULL OR expires_at > ?)"]
-    params = [now]
+    active_sql, active_params = active_job_where(now)
+    where = [active_sql]
+    params = list(active_params)
 
     if category:
         where.append("category = ?")
@@ -884,7 +887,7 @@ def get_jobs():
     
     # Get jobs
     cols = ["id","title","company","location","salary","salary_min","salary_max","salary_currency",
-               "description","category","work_type","work_arrangement","skills","created_at",
+               "description","category","work_type","work_arrangement","skills","created_at","posted_at",
                "is_active","expires_at","view_count","is_featured","application_count","company_rating"]
     jobs = db.execute(
         f"SELECT {','.join(cols)} FROM jobs WHERE {where_clause} ORDER BY is_featured DESC, created_at DESC LIMIT ? OFFSET ?",
@@ -895,6 +898,7 @@ def get_jobs():
     for j in jobs:
         row = dict(j)
         row['views'] = row.pop('view_count', 0)
+        row['date_posted'] = infer_date_posted(row)
         row['salary'] = _fmt_salary(row.get('salary_min'), row.get('salary_max'), row.get('salary_currency', 'AUD'))
         result.append(row)
 
@@ -915,9 +919,61 @@ def get_job(job_id):
     if not job:
         return jsonify({'error': 'Not found'}), 404
     job = dict(job)
+    include_closed = request.args.get('include_closed') == '1'
+    status = job_publication_status(job)
+    if status == 'not_found':
+        return jsonify({'error': 'Not found'}), 404
+    if status == 'gone' and not include_closed:
+        return jsonify({'error': 'Job closed', 'job_id': job_id}), 410
+    job['date_posted'] = infer_date_posted(job)
     if job.get('salary_min') or job.get('salary_max'):
         job['salary'] = _fmt_salary(job.get('salary_min'), job.get('salary_max'), job.get('salary_currency', 'AUD'))
     return jsonify(job)
+
+
+@app.route('/api/public/stats', methods=['GET'])
+def public_stats():
+    """Counts for SEO UI — same definition as /api/jobs listing."""
+    db = get_db()
+    now = datetime.datetime.now().isoformat()
+    where, params = active_job_where(now)
+    total = db.execute(f"SELECT COUNT(*) FROM jobs WHERE {where}", params).fetchone()[0]
+    companies = db.execute(
+        f"SELECT COUNT(DISTINCT company) FROM jobs WHERE {where}",
+        params,
+    ).fetchone()[0]
+    week_ago = (datetime.datetime.now() - datetime.timedelta(days=7)).isoformat()
+    new_week = db.execute(
+        f"SELECT COUNT(*) FROM jobs WHERE {where} AND datetime(COALESCE(posted_at, created_at)) > datetime(?)",
+        params + [week_ago],
+    ).fetchone()[0]
+    return jsonify({
+        'active_jobs': total,
+        'companies_with_open_roles': companies,
+        'new_this_week': new_week,
+    })
+
+
+@app.route('/api/public/companies', methods=['GET'])
+def public_companies():
+    """Distinct employers with at least one listable job."""
+    db = get_db()
+    now = datetime.datetime.now().isoformat()
+    where, params = active_job_where(now)
+    rows = db.execute(
+        f"""
+        SELECT company AS name,
+               COUNT(*) AS open_roles,
+               MIN(location) AS sample_location
+        FROM jobs
+        WHERE {where}
+        GROUP BY company
+        ORDER BY company COLLATE NOCASE
+        """,
+        params,
+    ).fetchall()
+    return jsonify({'companies': [dict(r) for r in rows], 'total': len(rows)})
+
 
 @app.route('/api/jobs', methods=['POST'])
 @require_auth
@@ -937,12 +993,13 @@ def create_job():
     expires_at = data.get('expires_at') or (datetime.datetime.now() + datetime.timedelta(days=30)).isoformat()
     
     employer_id = getattr(request, 'employer_id', None)
+    posted_at = data.get('posted_at') or datetime.datetime.now().isoformat()
     db.execute("""INSERT INTO jobs (
-        title, company, location, description, salary, category, is_active, created_at,
+        title, company, location, description, salary, category, is_active, created_at, posted_at,
         work_type, work_arrangement, salary_min, salary_max, salary_currency,
         search_summary, selling_points, video_url, expires_at, skills, employer_id,
         company_rating, is_featured
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data.get('title'),
             data.get('company'),
@@ -952,6 +1009,7 @@ def create_job():
             data.get('category', 'General'),
             1,
             datetime.datetime.now().isoformat(),
+            posted_at,
             data.get('work_type', 'full_time'),
             data.get('work_arrangement', 'remote'),
             data.get('salary_min'),
@@ -1600,12 +1658,15 @@ def job_page():
     if not job_id:
         return _serve_job_html(None, canonical='', jsonld='', bc_jsonld='', noindex='', status=400)
     db = get_db()
-    row = db.execute(
-        'SELECT * FROM jobs WHERE id=? AND is_active=1', (job_id,)
-    ).fetchone()
+    row = db.execute('SELECT * FROM jobs WHERE id=?', (job_id,)).fetchone()
     if not row:
         return _serve_job_html(None, canonical='', jsonld='', bc_jsonld='', noindex='', status=404)
     job = dict(row)
+    pub = job_publication_status(job)
+    if pub == 'not_found':
+        return _serve_job_html(None, canonical='', jsonld='', bc_jsonld='', noindex='', status=404)
+    if pub == 'gone':
+        return _serve_job_html(None, canonical='', jsonld='', bc_jsonld='', noindex='', status=410)
     canonical = job_canonical_url(job['id'], job['title'])
     jsonld    = job_listing_jsonld(job, canonical)
     bc_jsonld = breadcrumbs_jsonld([

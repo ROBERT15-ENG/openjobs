@@ -69,7 +69,27 @@ class ApiSmokeTests(unittest.TestCase):
             reload(robots_txt)
             with self.app.app_context():
                 resp = robots_txt.get_robots_txt()
-            self.assertIn(b'Allow: /', resp.get_data())
+            body = resp.get_data()
+            self.assertIn(b'Allow: /', body)
+            self.assertIn(b'Sitemap: https://openjobs.com.au/sitemap.xml', body)
+
+    def test_expired_job_returns_410(self):
+        import db_schema
+        from datetime import datetime, timedelta
+
+        con = db_schema.connect(self._db)
+        past = (datetime.now() - timedelta(days=2)).isoformat()
+        now = datetime.now().isoformat()
+        con.execute(
+            """INSERT INTO jobs (title, company, location, description, is_active, created_at, expires_at)
+               VALUES (?,?,?,?,1,?,?)""",
+            ("Past", "Co", "Sydney", "Desc", now, past),
+        )
+        con.commit()
+        jid = con.execute("SELECT id FROM jobs").fetchone()[0]
+        con.close()
+        r = self.client.get(f"/api/jobs/{jid}")
+        self.assertEqual(r.status_code, 410)
 
     def test_robots_block_staging(self):
         with unittest.mock.patch.dict(os.environ, {'FLASK_ENV': 'staging'}, clear=False):

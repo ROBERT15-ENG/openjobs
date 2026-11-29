@@ -1,10 +1,14 @@
+import type { Metadata } from "next";
 import { Suspense } from "react";
 import FilterSidebar from "@/components/FilterSidebar";
 import JobCard from "@/components/JobCard";
+import JsonLd from "@/components/JsonLd";
 import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
-import { getJobs, getSavedJobIds } from "@/lib/api";
+import { getJobs, getPublicStats, getSavedJobIds } from "@/lib/api";
+import { organizationJsonLd, websiteJsonLd } from "@/lib/jsonld";
 import { getSessionUser } from "@/lib/session";
+import { absoluteUrl, siteRobots } from "@/lib/site";
 import type { Job } from "@/lib/types";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -13,17 +17,25 @@ function first(v: string | string[] | undefined): string {
   return (Array.isArray(v) ? v[0] : v) ?? "";
 }
 
-/** Site-wide stats from the newest 100 jobs — plenty at current scale. */
-function computeStats(all: Job[], total: number) {
-  const companies = new Set(all.map((j) => j.company)).size;
-  const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
-  const newThisWeek = all.filter(
-    (j) => new Date(j.created_at).getTime() > weekAgo,
-  ).length;
+function computePageStats(all: Job[], total: number, newThisWeek: number) {
   const remoteFriendly = all.filter(
     (j) => j.work_arrangement === "remote" || j.work_arrangement === "hybrid",
   ).length;
-  return { total, companies, newThisWeek, remoteFriendly };
+  return { total, newThisWeek, remoteFriendly };
+}
+
+function heroFreshnessCopy(newThisWeek: number): string {
+  if (newThisWeek > 0) {
+    return `${newThisWeek} new this week. Listings refresh throughout the week.`;
+  }
+  return "Listings refresh daily from employers and partners.";
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    alternates: { canonical: absoluteUrl("/") },
+    robots: siteRobots(),
+  };
 }
 
 export default async function HomePage({
@@ -49,14 +61,15 @@ export default async function HomePage({
   if (salary) apiParams.set("min_salary", salary);
 
   const user = await getSessionUser();
-  const [data, allData, savedIds] = await Promise.all([
+  const [data, allData, stats, savedIds] = await Promise.all([
     getJobs(apiParams),
     getJobs(new URLSearchParams({ limit: "100" })),
+    getPublicStats(),
     user ? getSavedJobIds(user.id) : Promise.resolve([]),
   ]);
   const saved = new Set(savedIds);
   const { jobs, pagination } = data;
-  const stats = computeStats(allData.jobs, allData.pagination.total);
+  const pageStats = computePageStats(allData.jobs, stats.active_jobs, stats.new_this_week);
   const categories = [
     ...new Set(allData.jobs.map((j) => j.category).filter(Boolean)),
   ].sort() as string[];
@@ -64,16 +77,15 @@ export default async function HomePage({
 
   return (
     <>
+      <JsonLd data={[websiteJsonLd(), organizationJsonLd()]} />
       <section className="hero">
         <h1>
-          Find Your Next
-          <br />
-          <span className="gradient">Dream Job</span>
+          Find Your Next <span className="gradient">Dream Job</span>
         </h1>
         <p>
-          {stats.total} open roles from {stats.companies}{" "}
-          {stats.companies === 1 ? "company" : "companies"} across Australia.
-          Updated daily. Powered by AI matching.
+          {stats.active_jobs} open roles from {stats.companies_with_open_roles}{" "}
+          {stats.companies_with_open_roles === 1 ? "company" : "companies"} across
+          Australia. {heroFreshnessCopy(stats.new_this_week)} Powered by AI matching.
         </p>
         <Suspense fallback={null}>
           <SearchBar />
@@ -82,19 +94,19 @@ export default async function HomePage({
 
       <section className="stats-bar" aria-label="Platform stats">
         <div className="stat">
-          <div className="stat-val">{stats.total}</div>
+          <div className="stat-val">{stats.active_jobs}</div>
           <div className="stat-lbl">Active Jobs</div>
         </div>
         <div className="stat">
-          <div className="stat-val">{stats.companies}</div>
+          <div className="stat-val">{stats.companies_with_open_roles}</div>
           <div className="stat-lbl">Companies</div>
         </div>
         <div className="stat">
-          <div className="stat-val">{stats.newThisWeek}</div>
+          <div className="stat-val">{stats.new_this_week}</div>
           <div className="stat-lbl">New This Week</div>
         </div>
         <div className="stat">
-          <div className="stat-val">{stats.remoteFriendly}</div>
+          <div className="stat-val">{pageStats.remoteFriendly}</div>
           <div className="stat-lbl">Remote-Friendly</div>
         </div>
       </section>

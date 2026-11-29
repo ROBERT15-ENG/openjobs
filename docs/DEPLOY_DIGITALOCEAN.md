@@ -52,8 +52,11 @@ Web server env `/etc/openjobs/web.env`:
 ```bash
 API_BASE=http://127.0.0.1:5700
 APP_URL=https://openjobs.com.au
+NEXT_PUBLIC_SITE_URL=https://openjobs.com.au
 PORT=3000
 ```
+
+Staging web must set the staging hostname on both `APP_URL` and `NEXT_PUBLIC_SITE_URL` (e.g. `https://staging.openjobs.com.au`) plus `ROBOTS_DISALLOW_ALL=true` or `FLASK_ENV=staging`. See `docs/SEO.md`.
 
 ## systemd — Flask API (Gunicorn)
 

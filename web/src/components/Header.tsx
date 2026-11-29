@@ -15,6 +15,7 @@ export default async function Header() {
         </Link>
         <nav className="site-nav" aria-label="Main">
           <Link href="/">Find Jobs</Link>
+          <Link href="/companies">Companies</Link>
           {user && user.role !== "employer" && <Link href="/saved">Saved</Link>}
           <Link href="/employer">For Employers</Link>
         </nav>
