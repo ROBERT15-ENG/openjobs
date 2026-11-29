@@ -59,11 +59,17 @@
   </table>
 
   <h2 id="ai">4. Automated processing &amp; AI</h2>
-  <p>We may use automated tools (including local or hosted language models such as Ollama) to extract skills from
-    resumes and score job fit. Resume content is treated as <strong>untrusted user data</strong>; we apply technical
-    controls to reduce manipulation (prompt-injection) risk. Automated scores are advisory — employers make hiring decisions.</p>
-  <p>You may contact us to request meaningful information about automated decisions that significantly affect you,
-    consistent with applicable law in your country.</p>
+  <p>When you upload a CV and confirm AI matching, we use computer programs to read your resume and to suggest jobs that may fit you.</p>
+  <p><strong>Personal information used.</strong> These programs may use: the text of your CV (including skills, work history, education, and any contact details or other information you included in the file); skills stored on your profile; and, for each job compared, the title, company, location, listed skills, and description.</p>
+  <p><strong>Kinds of decisions these programs make or assist.</strong></p>
+  <ul>
+    <li>Extract skills and a short structured summary from your CV, which may update the skills on your profile.</li>
+    <li>Score and rank job listings against your CV, and show you a short list of recommended jobs (up to four on your dashboard, or up to twenty on our recommendations feed). A score is a 0–100 estimate of skill fit. We first look for overlapping skills (including common abbreviations, such as JS for JavaScript). If the overlap is only partial, a local language model (Ollama) may re-score that listing and add a short comment on fit.</li>
+    <li>These tools do <strong>not</strong> automatically hire you, reject an application, or move you through an employer's hiring stages. Employers review applications and decide those outcomes themselves.</li>
+  </ul>
+  <p><strong>What is automated.</strong> The ranking of recommended jobs shown to you is generated automatically. Hiring and similar decisions about applications are made by the employer, not by our software acting alone.</p>
+  <p><strong>Your rights and choices.</strong> You should not be subject to a decision based solely on automated processing that has a legal or similarly significant effect on you (Kenya Data Protection Act s.35). You may ask us for more meaningful information about the logic involved, object to this processing, request a human review, or opt out of AI matching. Email <a href="mailto:{{CONTACT_EMAIL}}">{{CONTACT_EMAIL}}</a> or use Profile → Privacy &amp; data. Opting out does not, by itself, delete your account or withdraw an application already sent to an employer.</p>
+  <p><strong>Where this runs.</strong> Matching is configured to use Ollama on a local address (by default on the same server as the site). We do not currently send your CV to a third-party cloud AI provider. If we change provider or location, we will update this policy.</p>
 
   <h2 id="share">5. Who we share information with</h2>
   <ul>
@@ -100,7 +106,7 @@
   </ul>
   <p><strong>Australia:</strong> Office of the Australian Information Commissioner (OAIC) — <a href="https://www.oaic.gov.au/" rel="noopener">oaic.gov.au</a>.</p>
   <p><strong>Kenya:</strong> ODPC — <a href="https://www.odpc.go.ke/" rel="noopener">odpc.go.ke</a>.</p>
-  <p>In-app: Profile → <em>Privacy &amp; data</em> (export or delete). API: <code>GET /api/account/export</code>,
+  <p>In-app: Profile → <em>Privacy &amp; data</em> (export, delete, AI opt-out, or contact for human review). API: <code>GET /api/account/export</code>,
     <code>DELETE /api/account</code> (authenticated).</p>
 
   <h2 id="security">9. Security</h2>

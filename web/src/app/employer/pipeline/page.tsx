@@ -48,7 +48,8 @@ export default async function PipelinePage({
     <>
       <h1 className="page-title">Pipeline</h1>
       <p className="page-sub">
-        Move candidates between stages with the Move menu on each card.
+        Move candidates between stages with the Move menu on each card. OpenJobs
+        does not auto-reject or rank applicants — hiring decisions are yours.
       </p>
 
       <div className="pipeline-bar">
@@ -77,9 +78,6 @@ export default async function PipelinePage({
                   <div className="kanban-email">{card.applicant_email}</div>
                   <div className="kanban-foot">
                     <span>{timeAgo(card.applied_at)}</span>
-                    {card.ats_score != null && (
-                      <span className="kanban-ats">{card.ats_score}%</span>
-                    )}
                     <KanbanMove
                       jobId={jobId}
                       applicationId={card.id}

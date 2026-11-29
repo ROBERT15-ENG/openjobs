@@ -15,7 +15,9 @@ import requests
 import json
 from typing import List, Dict, Tuple
 
-OLLAMA_URL  = os.environ.get('OLLAMA_URL',  'http://localhost:11434')
+from ollama_locality import assert_ollama_local, normalize_ollama_base, ollama_url_permitted
+
+OLLAMA_URL  = normalize_ollama_base(os.environ.get('OLLAMA_URL',  'http://localhost:11434'))
 OLLAMA_MODEL = os.environ.get('OLLAMA_MODEL', 'gemma3:4b')
 OLLAMA_TIMEOUT = 45  # seconds per job
 
@@ -23,6 +25,8 @@ OLLAMA_TIMEOUT = 45  # seconds per job
 # ─── Ollama helpers ────────────────────────────────────────────────────────────
 
 def _query_ollama(prompt: str, system: str = None) -> str:
+    if not ollama_url_permitted(OLLAMA_URL):
+        return '__ERROR__: OLLAMA_URL is not permitted (local-only policy)'
     try:
         resp = requests.post(
             f"{OLLAMA_URL}/api/generate",
@@ -191,8 +195,25 @@ Return ONLY valid JSON."""
 
 # ─── Main entry point ─────────────────────────────────────────────────────────
 
+def rank_jobs_keyword_only(jobs: List[Dict], resume_text: str) -> List[Dict]:
+    """Non-AI fallback: overlapping skills only, 0–100 keyword score."""
+    results = []
+    for job in jobs:
+        score, matched, missing = keyword_score(job.get('skills', '') or '', resume_text)
+        scored = dict(job)
+        scored['match_score'] = score
+        scored['keyword_matched'] = matched
+        scored['keyword_missing'] = missing
+        scored['is_ai_scored'] = False
+        scored['ai_verdict'] = None
+        results.append(scored)
+    results.sort(key=lambda x: x.get('match_score', 0), reverse=True)
+    return results
+
+
 def rank_jobs_for_resume(jobs: List[Dict], resume_text: str,
-                         ollama_threshold: int = 4) -> List[Dict]:
+                         ollama_threshold: int = 4,
+                         use_ollama: bool = True) -> List[Dict]:
     """
     Rank all jobs for a resume using the smart hybrid strategy.
 
@@ -205,6 +226,9 @@ def rank_jobs_for_resume(jobs: List[Dict], resume_text: str,
       keyword_score 1-3  → Ollama (semantic disambiguation)
       keyword_score >= 4 → high confidence, minimal Ollama bonus
     """
+    if not use_ollama:
+        return rank_jobs_keyword_only(jobs, resume_text)
+
     results = []
     ollama_needed = []
 
@@ -217,7 +241,7 @@ def rank_jobs_for_resume(jobs: List[Dict], resume_text: str,
         scored['keyword_missing']   = missing
         scored['is_ai_scored']      = False
         scored['ai_verdict']        = None
-        if 0 < score < ollama_threshold * 18 // 4:  # 1-3 keyword matches
+        if 0 < len(matched) < ollama_threshold:  # 1-3 skill overlaps → Ollama rescore
             ollama_needed.append(scored)
         else:
             results.append(scored)

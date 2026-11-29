@@ -55,6 +55,7 @@ SCHEMA = {
         ('marketing_consent',  'INTEGER DEFAULT 0'),
         ('marketing_consent_at', 'TEXT'),
         ('ai_matching_consent_at', 'TEXT'),
+        ('ai_matching_enabled',  'INTEGER NOT NULL DEFAULT 1'),
     ],
     'jobs': [
         ('id',                'INTEGER PRIMARY KEY AUTOINCREMENT'),

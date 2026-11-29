@@ -827,7 +827,7 @@
   }
 
   function kanbanCard(a, stage) {
-    const ats = (a.ats_score != null && a.ats_score !== '') ? '<span class="kanban-ats">' + a.ats_score + '%</span>' : '';
+    const ats = '';
     return '<div class="kanban-card" draggable="true" data-app="' + a.id + '" ondragstart="kanbanDragStart(event)">' +
       '<div class="kanban-name">' + escHtml(a.applicant_name || 'Unknown') + '</div>' +
       '<div class="kanban-email">' + escHtml(a.applicant_email || '') + '</div>' +

@@ -17,7 +17,8 @@ import re
 # Smart semantic matcher — keyword-first, Ollama only for borderline cases
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
-from semantic_matcher import rank_jobs_for_resume
+from semantic_matcher import rank_jobs_for_resume, rank_jobs_keyword_only
+from ollama_locality import assert_ollama_local, normalize_ollama_base, ollama_url_permitted
 from db import connect, resolve_sqlite_path
 from db_schema import init_db
 
@@ -30,7 +31,7 @@ from sitemap_generator import get_sitemap_index, get_sitemap_static, get_sitemap
 from email_notifier import send_email
 import email_notifier
 
-from legal_config import PRIVACY_POLICY_VERSION, TERMS_VERSION
+from legal_config import PRIVACY_POLICY_VERSION, TERMS_VERSION, legal_substitutions
 from legal_compliance import (
     delete_user_account,
     export_user_data,
@@ -91,10 +92,79 @@ limiter.init_app(app)
 app.secret_key = os.environ.get('SECRET_KEY', 'dev_secret_key_change_in_production')
 
 APP_URL = os.environ.get('APP_URL', 'http://localhost:5700')
-OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://localhost:11434')
+OLLAMA_URL = normalize_ollama_base(os.environ.get('OLLAMA_URL', 'http://localhost:11434'))
+try:
+    assert_ollama_local(OLLAMA_URL)
+except RuntimeError as _ollama_err:
+    if IS_PRODUCTION:
+        raise
+    print(f"[ollama] {_ollama_err}")
 
 DB_PATH = resolve_sqlite_path()
 init_db(DB_PATH)  # create missing tables/columns on a fresh or older database
+
+KYC_EXTRACT_COLS = ('dob', 'nationality', 'country', 'county', 'address')
+
+
+def user_ai_matching_enabled(db, user_id: int) -> bool:
+    row = db.execute(
+        'SELECT ai_matching_enabled FROM users WHERE id = ?', (user_id,)
+    ).fetchone()
+    if not row:
+        return True
+    val = row['ai_matching_enabled']
+    return val is None or int(val) != 0
+
+
+def _extract_kyc_hints(text: str) -> dict:
+    """Regex hints from CV text — returned for user review; not persisted automatically."""
+    dob_patterns = [
+        r'(?:DOB|Date\s*of\s*Birth|Born)[:\s]+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})',
+        r'Born[:\s]+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})',
+    ]
+    nationality_patterns = [
+        r'Nationality[:\s]+([A-Za-z\s]+)',
+        r'Citizen of ([A-Za-z\s]+)',
+    ]
+    country_patterns = [
+        r'(?:Country|Residence)[:\s]+([A-Za-z\s]+)',
+        r'(?:Country of) (?:Origin|Nationality)[:\s]+([A-Za-z\s]+)',
+    ]
+    county_patterns = [
+        r'County[:\s]+([A-Za-z\s]+)',
+        r'Region[:\s]+([A-Za-z\s]+)',
+    ]
+    address_patterns = [
+        r'(?:Address|Location|Residing)[:\s]+([^\n]{10,80})',
+    ]
+    extracted = {}
+    for pat in dob_patterns:
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            extracted['dob'] = m.group(1).strip()
+            break
+    for pat in nationality_patterns:
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            extracted['nationality'] = m.group(1).strip()
+            break
+    for pat in country_patterns:
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            extracted['country'] = m.group(1).strip()
+            break
+    for pat in county_patterns:
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            extracted['county'] = m.group(1).strip()
+            break
+    for pat in address_patterns:
+        m = re.search(pat, text, re.IGNORECASE)
+        if m:
+            extracted['address'] = m.group(1).strip()
+            break
+    return extracted
+
 
 def get_db():
     """Request-scoped connection. Do NOT call .close() on it — teardown does that."""
@@ -563,8 +633,11 @@ def logout():
 @require_auth
 def me():
     db = get_db()
-    user = db.execute("SELECT id, name, email, role, skills, phone, company, preferred_location, created_at FROM users WHERE id = ?",
-                      (request.user_id,)).fetchone()
+    user = db.execute(
+        "SELECT id, name, email, role, skills, phone, company, preferred_location, created_at, "
+        "marketing_consent, ai_matching_enabled FROM users WHERE id = ?",
+        (request.user_id,),
+    ).fetchone()
     if not user:
         return jsonify({'error': 'User not found'}), 404
     user_dict = dict(user)
@@ -621,17 +694,36 @@ def account_delete():
 @require_auth
 def account_privacy_prefs():
     data = request.json or {}
-    if 'marketing_consent' not in data:
-        return jsonify({'error': 'marketing_consent required'}), 400
-    marketing = 1 if data.get('marketing_consent') else 0
+    if 'marketing_consent' not in data and 'ai_matching_enabled' not in data:
+        return jsonify({'error': 'Provide marketing_consent and/or ai_matching_enabled'}), 400
     now = datetime.datetime.utcnow().isoformat() + 'Z'
     db = get_db()
-    db.execute(
-        'UPDATE users SET marketing_consent = ?, marketing_consent_at = ? WHERE id = ?',
-        (marketing, now if marketing else None, request.user_id),
-    )
+    out = {}
+    if 'marketing_consent' in data:
+        marketing = 1 if data.get('marketing_consent') else 0
+        db.execute(
+            'UPDATE users SET marketing_consent = ?, marketing_consent_at = ? WHERE id = ?',
+            (marketing, now if marketing else None, request.user_id),
+        )
+        out['marketing_consent'] = bool(marketing)
+    if 'ai_matching_enabled' in data:
+        ai_on = 1 if data.get('ai_matching_enabled') else 0
+        db.execute(
+            'UPDATE users SET ai_matching_enabled = ? WHERE id = ?',
+            (ai_on, request.user_id),
+        )
+        out['ai_matching_enabled'] = bool(ai_on)
     db.commit()
-    return jsonify({'success': True, 'marketing_consent': bool(marketing)})
+    return jsonify({'success': True, **out})
+
+
+@app.route('/api/legal/contact', methods=['GET'])
+def legal_contact():
+    subs = legal_substitutions()
+    return jsonify({
+        'privacy_email': subs['CONTACT_EMAIL'],
+        'support_email': subs['SUPPORT_EMAIL'],
+    })
 
 
 # ── Upload security ───────────────────────────────────────────────────────────
@@ -689,11 +781,6 @@ def upload_resume():
     Auth required. File stored locally; resume_text stored in users table.
     """
     ai_consent = request.form.get('ai_matching_consent', '').lower() in ('1', 'true', 'yes', 'on')
-    if not ai_consent:
-        return jsonify({
-            'error': 'Please confirm you understand we use automated tools (including AI) to extract skills and match jobs',
-            'code': 'ai_matching_consent_required',
-        }), 400
     if 'file' not in request.files:
         return jsonify({'error': 'No file provided'}), 400
     file = request.files['file']
@@ -729,57 +816,15 @@ def upload_resume():
         if os.path.exists(filepath):
             os.remove(filepath)  # clean up on any error after this point
 
-    # Store cv_link (filename) and resume_text in DB
     db = get_db()
-    consent_ts = datetime.datetime.utcnow().isoformat() + 'Z'
+    consent_ts = datetime.datetime.utcnow().isoformat() + 'Z' if ai_consent else None
     db.execute(
         'UPDATE users SET cv_link = ?, resume_text = ?, ai_matching_consent_at = ? WHERE id = ?',
-        (filename, text[:50000], consent_ts, request.user_id)
+        (filename, text[:50000], consent_ts, request.user_id),
     )
     db.commit()
 
-    # ── Extract KYC fields from resume text ─────────────────────────────────
-    dob_patterns = [
-        r'(?:DOB|Date\s*of\s*Birth|Born)[:\s]+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})',
-        r'Born[:\s]+(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})',
-    ]
-    nationality_patterns = [
-        r'Nationality[:\s]+([A-Za-z\s]+)',
-        r'Citizen of ([A-Za-z\s]+)',
-    ]
-    country_patterns = [
-        r'(?:Country|Residence)[:\s]+([A-Za-z\s]+)',
-        r'(?:Country of) (?:Origin|Nationality)[:\s]+([A-Za-z\s]+)',
-    ]
-    county_patterns = [
-        r'County[:\s]+([A-Za-z\s]+)',
-        r'Region[:\s]+([A-Za-z\s]+)',
-    ]
-    address_patterns = [
-        r'(?:Address|Location|Residing)[:\s]+([^\n]{10,80})',
-    ]
-    extracted_kyc = {}
-    for pat in dob_patterns:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m: extracted_kyc['dob'] = m.group(1).strip(); break
-    for pat in nationality_patterns:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m: extracted_kyc['nationality'] = m.group(1).strip(); break
-    for pat in country_patterns:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m: extracted_kyc['country'] = m.group(1).strip(); break
-    for pat in county_patterns:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m: extracted_kyc['county'] = m.group(1).strip(); break
-    for pat in address_patterns:
-        m = re.search(pat, text, re.IGNORECASE)
-        if m: extracted_kyc['address'] = m.group(1).strip(); break
-
-    # Save extracted KYC hints (user reviews and confirms)
-    KYC_COLS = ('dob', 'nationality', 'country', 'county', 'address')
-    for col, v in extracted_kyc.items():
-        if col in KYC_COLS:
-            db.execute(f'UPDATE users SET {col} = ? WHERE id = ?', (v, request.user_id))
+    extracted_kyc = _extract_kyc_hints(text)
 
     # ── Extract skills immediately using keyword matching ───────────────────────
     extracted_skills = _extract_skills_fast(text)
@@ -788,30 +833,42 @@ def upload_resume():
                    (','.join(extracted_skills), request.user_id))
     db.commit()
 
-    # ── Kick off Ollama parse in background (non-blocking) ────────────────────
-    # The thread outlives the request, so capture plain values (no `request`/`g`).
-    text_captured, uid_captured = text, request.user_id
-    def _parse_async():
-        try:
-            from ai_matcher import parse_resume
-            parsed = parse_resume(text_captured)
-            if parsed and parsed.get('skills'):
-                conn = connect(DB_PATH)
-                try:
-                    conn.execute('UPDATE users SET skills = ? WHERE id = ?',
-                                 (','.join(parsed['skills'][:20]), uid_captured))
-                    conn.commit()
-                finally:
-                    conn.close()
-        except Exception as _e:
-            print(f'[resume/parse] background parse: {_e}')
-    threading.Thread(target=_parse_async, daemon=True).start()
+    ai_allowed = (
+        ai_consent
+        and user_ai_matching_enabled(db, request.user_id)
+        and ollama_url_permitted(OLLAMA_URL)
+    )
+    if ai_allowed:
+        text_captured, uid_captured = text, request.user_id
+
+        def _parse_async():
+            try:
+                from ai_matcher import parse_resume
+                parsed = parse_resume(text_captured)
+                if parsed and parsed.get('skills'):
+                    conn = connect(DB_PATH)
+                    try:
+                        conn.execute(
+                            'UPDATE users SET skills = ? WHERE id = ?',
+                            (','.join(parsed['skills'][:20]), uid_captured),
+                        )
+                        conn.commit()
+                    finally:
+                        conn.close()
+            except Exception as _e:
+                print(f'[resume/parse] background parse: {_e}')
+
+        threading.Thread(target=_parse_async, daemon=True).start()
 
     return jsonify({
         'success': True,
         'filename': filename,
         'text_length': len(text),
         'skills_found': extracted_skills,
+        'ai_matching_consent': ai_consent,
+        'ai_processing_used': ai_allowed,
+        'suggested_profile_fields': extracted_kyc,
+        'confirm_fields_via': 'PATCH /api/resume/confirm-extracted-fields or PATCH /api/kyc/personal',
         'message': 'Resume uploaded. Skills extracted and stored.'
     }), 201
 
@@ -822,6 +879,9 @@ def upload_resume():
 @require_auth
 def parse_resume_ai():
     """Parse stored resume text with Ollama AI. Call this after upload if desired."""
+    db = get_db()
+    if not user_ai_matching_enabled(db, request.user_id):
+        return jsonify({'error': 'AI matching is disabled for your account'}), 403
     data = request.json or {}
     resume_text = data.get('resume_text', '')
     if not resume_text:
@@ -833,6 +893,24 @@ def parse_resume_ai():
         return jsonify({'success': True, 'parsed': parsed})
     except Exception as e:
         return jsonify({'error': f'Ollama unavailable: {e}'}), 503
+
+
+@app.route('/api/resume/confirm-extracted-fields', methods=['PATCH'])
+@require_auth
+def confirm_extracted_fields():
+    """Save CV regex hints only after the user explicitly confirms them."""
+    data = request.json or {}
+    if not data.get('confirm'):
+        return jsonify({'error': 'Set confirm: true to save suggested profile fields'}), 400
+    updates = {k: data[k] for k in KYC_EXTRACT_COLS if k in data and data[k]}
+    if not updates:
+        return jsonify({'error': 'No profile fields to save'}), 400
+    db = get_db()
+    cols = ', '.join(f'{k} = ?' for k in updates)
+    vals = list(updates.values()) + [request.user_id]
+    db.execute(f'UPDATE users SET {cols} WHERE id = ?', vals)
+    db.commit()
+    return jsonify({'success': True, 'updated': list(updates.keys())})
 
 
 # ============ SEO — Pre-request hooks ============
@@ -1310,7 +1388,7 @@ def get_kanban(job_id):
         return jsonify({'error': 'Not found'}), 404
 
     apps = db.execute("""
-        SELECT a.id, a.status, a.applied_at, a.ats_score, a.cover_letter, a.resume_text,
+        SELECT a.id, a.status, a.applied_at, a.cover_letter, a.resume_text,
                u.name as applicant_name, u.email as applicant_email
         FROM applications a
         JOIN users u ON a.user_id = u.id
@@ -1515,6 +1593,8 @@ def list_ollama_models():
 @app.route('/api/ai/ollama/chat', methods=['POST'])
 @limiter.limit('20 per minute')  # anonymous (ai.html) — keep the LLM proxy from being abused
 def ollama_chat():
+    if not ollama_url_permitted(OLLAMA_URL):
+        return jsonify({'error': 'Ollama remote endpoints are disabled'}), 503
     if not _ollama_available():
         return jsonify({'error': 'Ollama not running'}), 503
     data = request.json or {}
@@ -1861,37 +1941,73 @@ def recommendations():
     user_id = request.user_id
 
     db = get_db()
-    user = db.execute("SELECT skills, resume_text FROM users WHERE id = ?", (user_id,)).fetchone()
+    user = db.execute(
+        "SELECT skills, resume_text FROM users WHERE id = ?", (user_id,)
+    ).fetchone()
     if not user:
         return jsonify({'error': 'User not found'}), 404
 
-    # Use resume_text as fallback if skills column is empty
+    use_ai = user_ai_matching_enabled(db, user_id)
     search_skills = user['skills'] or ''
-    if not search_skills and user['resume_text']:
-        matched = _extract_skills_fast(user['resume_text'])
+    resume_text = user['resume_text'] or ''
+    if not search_skills and resume_text:
+        matched = _extract_skills_fast(resume_text)
         search_skills = ','.join(matched)
 
     skill_list = [s.strip() for s in search_skills.split(',') if s.strip()]
+    advisory = {'advisory_only': True, 'score_scale': '0-100', 'ai_matching_enabled': use_ai}
+
+    if skill_list and resume_text:
+        all_jobs = db.execute(
+            "SELECT id, title, company, location, salary_min, salary_max, category, skills, description "
+            "FROM jobs WHERE is_active = 1 ORDER BY created_at DESC LIMIT 80"
+        ).fetchall()
+        job_list = [dict(j) for j in all_jobs]
+        ranked = rank_jobs_for_resume(job_list, resume_text, use_ollama=use_ai)
+        with_score = [j for j in ranked if j.get('match_score', 0) > 0][:20]
+        return jsonify({
+            'recommendations': with_score,
+            'skills_used': search_skills,
+            'resume_enhanced': True,
+            **advisory,
+        })
 
     if skill_list:
         params = {f"s{i}": f"%{s}%" for i, s in enumerate(skill_list)}
         skill_like = " OR ".join([f"skills LIKE :s{i}" for i in range(len(skill_list))])
-        exact_like = " OR ".join([f"skills LIKE :s{i}" for i in range(len(skill_list))])
         where_clause = f"({skill_like}) AND is_active = 1"
-        case_clause  = f"CASE WHEN skills LIKE :exact THEN 100 WHEN {exact_like} THEN 50 ELSE 0 END"
-        params['exact'] = f"%{search_skills}%"
-    else:
-        where_clause = "is_active = 1"
-        case_clause  = "0"
-        params = {}
+        sql = (
+            f"SELECT id, title, company, location, salary_min, salary_max, category, skills "
+            f"FROM jobs WHERE {where_clause} ORDER BY created_at DESC LIMIT 20"
+        )
+        jobs = db.execute(sql, params).fetchall()
+        recs = []
+        for j in jobs:
+            jd = dict(j)
+            jd['match_score'] = min(
+                100, sum(1 for s in skill_list if s.lower() in (jd.get('skills') or '').lower()) * 18
+            )
+            recs.append(jd)
+        recs.sort(key=lambda x: -x.get('match_score', 0))
+        return jsonify({
+            'recommendations': recs,
+            'skills_used': search_skills,
+            'resume_enhanced': False,
+            **advisory,
+        })
 
-    sql = f"SELECT *, {case_clause} as match_score FROM jobs WHERE {where_clause} ORDER BY match_score DESC, created_at DESC LIMIT 20"
-    jobs = db.execute(sql, params).fetchall()
-
+    jobs = db.execute(
+        "SELECT id, title, company, location, salary_min, salary_max, category, skills "
+        "FROM jobs WHERE is_active = 1 ORDER BY created_at DESC LIMIT 20"
+    ).fetchall()
+    recs = [dict(j) for j in jobs]
+    for j in recs:
+        j['match_score'] = 0
     return jsonify({
-        'recommendations': [dict(j) for j in jobs],
+        'recommendations': recs,
         'skills_used': search_skills,
-        'resume_enhanced': bool(user['resume_text'] and not user['skills'])
+        'resume_enhanced': False,
+        **advisory,
     })
 
 @app.route('/api/trending', methods=['GET'])
@@ -1933,7 +2049,11 @@ def seeker_dashboard():
     # Saved jobs count
     saved_count = db.execute("SELECT COUNT(*) FROM saved_jobs WHERE user_id = ?", (user_id,)).fetchone()[0]
     # Recommended jobs — skill-matched to user (falls back to resume_text extraction)
-    user_row = db.execute("SELECT skills, resume_text FROM users WHERE id = ?", (user_id,)).fetchone()
+    user_row = db.execute(
+        "SELECT skills, resume_text, ai_matching_enabled FROM users WHERE id = ?",
+        (user_id,),
+    ).fetchone()
+    use_ai = user_ai_matching_enabled(db, user_id)
     user_skills = user_row['skills'] or '' if user_row else ''
     user_resume = user_row['resume_text'] if user_row else ''
     if not user_skills and user_resume:
@@ -1946,9 +2066,8 @@ def seeker_dashboard():
             "FROM jobs WHERE is_active = 1 ORDER BY created_at DESC LIMIT 50"
         ).fetchall()
         if user_resume:
-            # SMART STRATEGY: keyword-first, Ollama only for borderline matches
             job_list = [dict(j) for j in all_jobs]
-            ranked = rank_jobs_for_resume(job_list, user_resume)
+            ranked = rank_jobs_for_resume(job_list, user_resume, use_ollama=use_ai)
             rec_jobs = ranked[:4]
         else:
             # No resume — plain keyword only, no Ollama
@@ -1979,7 +2098,9 @@ def seeker_dashboard():
             'saved': saved_count
         },
         'recent_applications': [dict(a) for a in recent_apps],
-        'recommended': [dict(j) for j in rec_jobs]
+        'recommended': [dict(j) for j in rec_jobs],
+        'advisory_only': True,
+        'ai_matching_enabled': use_ai,
     })
 
 @app.route('/api/saved_jobs', methods=['GET'])

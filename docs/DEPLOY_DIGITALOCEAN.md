@@ -41,6 +41,11 @@ SECRET_KEY=…
 JWT_SECRET=…
 APP_URL=https://openjobs.com.au
 ALLOWED_ORIGINS=https://openjobs.com.au,https://www.openjobs.com.au
+# Ollama on the same Sydney droplet — never point at a cloud LLM in production
+OLLAMA_URL=http://127.0.0.1:11434
+OLLAMA_MODEL=gemma3:4b
+OLLAMA_ALLOW_REMOTE=false
+LEGAL_PRIVACY_EMAIL=privacy@openjobs.com.au
 # Staging API component example:
 # APP_URL=https://staging.openjobs.com.au
 # FLASK_ENV=staging
