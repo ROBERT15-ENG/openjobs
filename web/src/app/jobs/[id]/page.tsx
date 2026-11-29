@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import AdSlotServer from "@/components/ads/AdSlotServer";
 import SaveButton from "@/components/SaveButton";
 import {
   CalendarIcon,
@@ -59,6 +60,8 @@ export default async function JobPage({ params }: { params: Params }) {
         ← All jobs
       </Link>
 
+      <div className="job-detail-grid">
+        <div className="job-detail-main">
       <div className="detail-head">
         <div className="detail-logo" aria-hidden>
           {job.company?.charAt(0).toUpperCase() || "•"}
@@ -154,6 +157,12 @@ export default async function JobPage({ params }: { params: Params }) {
             </div>
           </section>
         )}
+      </div>
+        </div>
+
+        <aside className="job-detail-sidebar" aria-label="Advertisement">
+          <AdSlotServer placement="job_detail" />
+        </aside>
       </div>
     </article>
   );
