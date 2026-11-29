@@ -30,6 +30,16 @@ from sitemap_generator import get_sitemap_index, get_sitemap_static, get_sitemap
 from email_notifier import send_email
 import email_notifier
 
+from legal_config import PRIVACY_POLICY_VERSION, TERMS_VERSION
+from legal_compliance import (
+    delete_user_account,
+    export_user_data,
+    record_registration_consent,
+    render_legal_html,
+)
+
+PUBLIC_DIR = os.path.join(os.path.dirname(__file__), '..', 'public')
+
 IS_PRODUCTION = os.environ.get('FLASK_ENV') == 'production'
 
 # ── JWT Configuration ───────────────────────────────────────────────────────
@@ -265,8 +275,10 @@ def _start_email_confirmation(db, user_id, email, name):
     _send_confirmation_email(email, name, confirm_link)
     return False
 
-def _register_user(name, email, password, role, company=None):
+def _register_user(name, email, password, role, company=None, *, terms_accepted=False, marketing_consent=False):
     """Shared registration for seekers and employers. Returns (response, status)."""
+    if not terms_accepted:
+        return jsonify({'error': 'You must accept the Terms of Service and Privacy Policy'}), 400
     if not name or not email or not password:
         return jsonify({'error': 'Missing required fields'}), 400
     if '@' not in email or '.' not in email:
@@ -286,6 +298,8 @@ def _register_user(name, email, password, role, company=None):
         (name, email, hash_password(password), role, company, datetime.datetime.now().isoformat()))
     db.commit()
     user_id = cur.lastrowid
+    record_registration_consent(db, user_id, marketing_consent)
+    db.commit()
 
     confirmed = _start_email_confirmation(db, user_id, email, name)
     user = {'id': user_id, 'name': name, 'email': email, 'role': role}
@@ -308,6 +322,8 @@ def register():
         email=data.get('email', '').strip().lower(),
         password=data.get('password', ''),
         role=data.get('role', 'user'),
+        terms_accepted=bool(data.get('terms_accepted')),
+        marketing_consent=bool(data.get('marketing_consent')),
     )
 
 @app.route('/api/auth/login', methods=['POST'])
@@ -377,6 +393,8 @@ def google_auth():
         return jsonify({'error': 'Email already registered with a password. Please sign in with email instead.'}), 409
 
     if not user:
+        if not data.get('terms_accepted'):
+            return jsonify({'error': 'You must accept the Terms of Service and Privacy Policy'}), 400
         # First-time: create account — Google has verified the email
         cur = db.execute(
             'INSERT INTO users (name, email, google_id, email_confirmed, role, plan, created_at) '
@@ -385,6 +403,8 @@ def google_auth():
         )
         db.commit()
         uid = cur.lastrowid
+        record_registration_consent(db, uid, bool(data.get('marketing_consent')))
+        db.commit()
         role = 'user'
     else:
         uid = user['id']
@@ -552,6 +572,67 @@ def me():
     return jsonify({'user': user_dict})
 
 
+@app.route('/api/legal/versions', methods=['GET'])
+def legal_versions():
+    return jsonify({
+        'privacy_policy_version': PRIVACY_POLICY_VERSION,
+        'terms_version': TERMS_VERSION,
+    })
+
+
+@app.route('/api/account/export', methods=['GET'])
+@require_auth
+def account_export():
+    db = get_db()
+    payload = export_user_data(db, request.user_id)
+    if not payload:
+        return jsonify({'error': 'User not found'}), 404
+    return jsonify(payload)
+
+
+@app.route('/api/account', methods=['DELETE'])
+@require_auth
+def account_delete():
+    data = request.json or {}
+    if not data.get('confirm'):
+        return jsonify({'error': 'Set confirm: true to delete your account'}), 400
+    confirm_email = (data.get('email') or '').strip().lower()
+    db = get_db()
+    user = db.execute('SELECT email FROM users WHERE id = ?', (request.user_id,)).fetchone()
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    if confirm_email != (user['email'] or '').strip().lower():
+        return jsonify({'error': 'Email confirmation does not match'}), 400
+    auth = request.headers.get('Authorization', '')
+    if auth.startswith('Bearer '):
+        _block_token(auth.split(' ', 1)[1])
+    ok = delete_user_account(
+        db,
+        request.user_id,
+        upload_dir=UPLOAD_DIR,
+        kyc_dir=os.path.join(os.path.dirname(__file__), '..', 'kyc_uploads'),
+    )
+    if not ok:
+        return jsonify({'error': 'Deletion failed'}), 500
+    return jsonify({'success': True, 'message': 'Account deleted'})
+
+
+@app.route('/api/account/privacy', methods=['PATCH'])
+@require_auth
+def account_privacy_prefs():
+    data = request.json or {}
+    if 'marketing_consent' not in data:
+        return jsonify({'error': 'marketing_consent required'}), 400
+    marketing = 1 if data.get('marketing_consent') else 0
+    now = datetime.datetime.utcnow().isoformat() + 'Z'
+    db = get_db()
+    db.execute(
+        'UPDATE users SET marketing_consent = ?, marketing_consent_at = ? WHERE id = ?',
+        (marketing, now if marketing else None, request.user_id),
+    )
+    db.commit()
+    return jsonify({'success': True, 'marketing_consent': bool(marketing)})
+
 
 # ── Upload security ───────────────────────────────────────────────────────────
 ALLOWED_EXT = {'.pdf', '.doc', '.docx'}
@@ -607,6 +688,12 @@ def upload_resume():
     """Upload a resume PDF/DOC, extract text, parse with Ollama, store in DB.
     Auth required. File stored locally; resume_text stored in users table.
     """
+    ai_consent = request.form.get('ai_matching_consent', '').lower() in ('1', 'true', 'yes', 'on')
+    if not ai_consent:
+        return jsonify({
+            'error': 'Please confirm you understand we use automated tools (including AI) to extract skills and match jobs',
+            'code': 'ai_matching_consent_required',
+        }), 400
     if 'file' not in request.files:
         return jsonify({'error': 'No file provided'}), 400
     file = request.files['file']
@@ -644,9 +731,10 @@ def upload_resume():
 
     # Store cv_link (filename) and resume_text in DB
     db = get_db()
+    consent_ts = datetime.datetime.utcnow().isoformat() + 'Z'
     db.execute(
-        'UPDATE users SET cv_link = ?, resume_text = ? WHERE id = ?',
-        (filename, text[:50000], request.user_id)
+        'UPDATE users SET cv_link = ?, resume_text = ?, ai_matching_consent_at = ? WHERE id = ?',
+        (filename, text[:50000], consent_ts, request.user_id)
     )
     db.commit()
 
@@ -1671,13 +1759,49 @@ def employer_page():
 def admin_page():
     return open(os.path.join(TEMPLATES_DIR, 'admin.html')).read() if os.path.exists(os.path.join(TEMPLATES_DIR, 'admin.html')) else jsonify({'admin':True})
 
+@app.route('/public/<path:filename>')
+def public_assets(filename):
+    """Serve cookie consent script and legal CSS."""
+    safe = os.path.normpath(filename)
+    if safe.startswith('..') or os.path.isabs(safe):
+        return jsonify({'error': 'Not found'}), 404
+    path = os.path.join(PUBLIC_DIR, safe)
+    if not os.path.isfile(path):
+        return jsonify({'error': 'Not found'}), 404
+    if safe.endswith('.css'):
+        return open(path, encoding='utf-8').read(), 200, {'Content-Type': 'text/css; charset=utf-8'}
+    if safe.endswith('.js'):
+        return open(path, encoding='utf-8').read(), 200, {'Content-Type': 'application/javascript; charset=utf-8'}
+    return open(path, 'rb').read()
+
+
 @app.route('/privacy')
 def privacy_page():
-    return open(os.path.join(TEMPLATES_DIR, 'privacy.html')).read() if os.path.exists(os.path.join(TEMPLATES_DIR, 'privacy.html')) else jsonify({'privacy':True})
+    path = os.path.join(TEMPLATES_DIR, 'privacy.html')
+    if os.path.exists(path):
+        return render_legal_html(TEMPLATES_DIR, 'privacy.html')
+    return jsonify({'privacy': True})
 
 @app.route('/terms')
 def terms_page():
-    return open(os.path.join(TEMPLATES_DIR, 'terms.html')).read() if os.path.exists(os.path.join(TEMPLATES_DIR, 'terms.html')) else jsonify({'terms':True})
+    path = os.path.join(TEMPLATES_DIR, 'terms.html')
+    if os.path.exists(path):
+        return render_legal_html(TEMPLATES_DIR, 'terms.html')
+    return jsonify({'terms': True})
+
+@app.route('/cookies')
+def cookies_page():
+    path = os.path.join(TEMPLATES_DIR, 'cookies.html')
+    if os.path.exists(path):
+        return render_legal_html(TEMPLATES_DIR, 'cookies.html')
+    return jsonify({'cookies': True})
+
+@app.route('/licenses')
+def licenses_page():
+    path = os.path.join(TEMPLATES_DIR, 'licenses.html')
+    if os.path.exists(path):
+        return render_legal_html(TEMPLATES_DIR, 'licenses.html')
+    return jsonify({'licenses': True})
 
 # ============ CAD API ============
 # NOTE: the former POST /api/cad/read endpoint accepted an arbitrary server file
@@ -1962,6 +2086,8 @@ def register_employer():
         password=data.get('password', ''),
         role='employer',
         company=data.get('company', '').strip() or None,
+        terms_accepted=bool(data.get('terms_accepted')),
+        marketing_consent=bool(data.get('marketing_consent')),
     )
 
 
