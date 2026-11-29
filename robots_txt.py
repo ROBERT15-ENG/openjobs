@@ -63,9 +63,25 @@ Disallow: /*#
 """.format(sitemap=SITEMAP_URL)
 
 
+def _disallow_all_crawlers() -> bool:
+    flag = os.environ.get('ROBOTS_DISALLOW_ALL', '').strip().lower()
+    if flag in ('1', 'true', 'yes'):
+        return True
+    if os.environ.get('FLASK_ENV', '').lower() == 'staging':
+        return True
+    app_url = os.environ.get('APP_URL', '').lower()
+    if 'staging.' in app_url or app_url.startswith('http://localhost'):
+        return True
+    return False
+
+
 def get_robots_txt():
     """Return Flask response. Must be called within Flask app context."""
     from flask import make_response
-    r = make_response(_ROBOTS_TXT)
+    if _disallow_all_crawlers():
+        body = "User-agent: *\nDisallow: /\n"
+    else:
+        body = _ROBOTS_TXT
+    r = make_response(body)
     r.content_type = 'text/plain; charset=utf-8'
     return r

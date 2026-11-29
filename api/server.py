@@ -18,6 +18,7 @@ import re
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from semantic_matcher import rank_jobs_for_resume
+from db import connect, resolve_sqlite_path
 from db_schema import init_db
 
 # SEO infrastructure
@@ -82,14 +83,13 @@ app.secret_key = os.environ.get('SECRET_KEY', 'dev_secret_key_change_in_producti
 APP_URL = os.environ.get('APP_URL', 'http://localhost:5700')
 OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://localhost:11434')
 
-DB_PATH = os.environ.get('DATABASE_URL', os.path.join(os.path.dirname(__file__), '..', 'jobs.db'))
+DB_PATH = resolve_sqlite_path()
 init_db(DB_PATH)  # create missing tables/columns on a fresh or older database
 
 def get_db():
     """Request-scoped connection. Do NOT call .close() on it — teardown does that."""
     if 'db' not in g:
-        g.db = sqlite3.connect(DB_PATH)
-        g.db.row_factory = sqlite3.Row
+        g.db = connect(DB_PATH)
     return g.db
 
 @app.teardown_appcontext
@@ -101,17 +101,17 @@ def close_db(e=None):
 # ── Token Blocklist (Redis-backed, with in-memory fallback) ──────────────────
 _redis_client = None
 _USING_REDIS_BLOCKLIST = False
-if REDIS_URL:
-    try:
+try:
+    if REDIS_URL:
         import redis
         _redis_client = redis.from_url(REDIS_URL, decode_responses=True)
         _redis_client.ping()
         _USING_REDIS_BLOCKLIST = True
         print(f"[auth] Redis blocklist active: {REDIS_URL}")
-    except Exception as _redis_err:
-        _redis_client = None
-        print(f"[auth] Redis unavailable ({_redis_err}) — blocklist resets on restart")
-else:
+except Exception as _redis_err:
+    _redis_client = None
+    print(f"[auth] Redis unavailable ({_redis_err}) — blocklist resets on restart")
+if not REDIS_URL:
     print("[auth] REDIS_URL not set — token blocklist is in-memory and resets on restart")
 
 BLOCKED_TOKENS = set()  # in-memory fallback, reset on restart
@@ -135,7 +135,7 @@ def _extract_skills_fast(text: str):
     Uses its own sqlite3 connection — no Flask context required (safe from threads).
     """
     try:
-        conn = sqlite3.connect(DB_PATH)
+        conn = connect(DB_PATH)
         try:
             rows = conn.execute("SELECT name, aliases FROM skills_taxonomy").fetchall()
         finally:
@@ -708,7 +708,7 @@ def upload_resume():
             from ai_matcher import parse_resume
             parsed = parse_resume(text_captured)
             if parsed and parsed.get('skills'):
-                conn = sqlite3.connect(DB_PATH)
+                conn = connect(DB_PATH)
                 try:
                     conn.execute('UPDATE users SET skills = ? WHERE id = ?',
                                  (','.join(parsed['skills'][:20]), uid_captured))

@@ -97,26 +97,7 @@
 └──────────────────────────────────────────────────────────────────────────────┘
 
 
-┌──────────────────────────────────────────────────────────────────────────────┐
-│  Telegram Bot  (bot/telegram_bot.py)                                         │
-│                                                                              │
-│  Polling: BotAPI → python-telegram-bot library                               │
-│  Token: from bot_config.py                                                   │
-│                                                                              │
-│  Commands:                                                                   │
-│    /start, /help    → welcome + command list                                 │
-│    /search [query]  → GET /api/jobs?q=query                                  │
-│    /remote          → GET /api/jobs?remote=true                               │
-│    /visa            → GET /api/jobs?visa=true                                │
-│    /top             → top rated jobs                                          │
-│    /subscribe       → job alerts for user                                     │
-│                                                                              │
-│  → notifies job seekers when matching jobs posted                             │
-│  → notifies employer on new application                                      │
-└──────────────────────────────────────────────────────────────────────────────┘
-
-
-┌──────────────────────────────────────────────────────────────────────────────┐
+┌──────────────────────────────────────────────────────────────────────────────
 │  Data Flow Diagrams                                                          │
 └──────────────────────────────────────────────────────────────────────────────┘
 
@@ -188,8 +169,8 @@ EMPLOYER POSTS JOB → PAYMENT (stub) → JOB GOES LIVE
 JOB APPLICATION FLOW
 ====================
 
-  Candidate         Flask API          ai_filter.py        Telegram Bot
-  ─────────         ────────          ────────────        ─────────────
+  Candidate         Flask API          ai_filter.py        email_notifier
+  ─────────         ────────          ────────────        ──────────────
   Apply ───────────►│                     │                    │
   POST /apply       │                     │                    │
   (job_id, user_id) │                     │                    │
@@ -198,9 +179,7 @@ JOB APPLICATION FLOW
                     │    salary, score, warning                  │
                     ├── INSERT application                      │
                     ├── UPDATE jobs.applications_count++        │
-                    ├── send_email() (stub)                     │
-                    └── notify_employer() ─────────────────────►│
-                                                                notify employer
+                    └── send_email() ──────────────────────────►│ (if SMTP configured)
 
 
 SCRAPER → DATABASE PIPELINE
@@ -272,7 +251,6 @@ SCRAPER → DATABASE PIPELINE
   ─────────────────────────
   □ SEEK scraper — missing (has LinkedIn, Indeed, Remotive)
   □ Mobile nav — hamburger menu not wired
-  □ Telegram bot — built but needs token + webhook setup
   □ Resume upload → submitApplication() wiring in job.html
   □ Stripe webhook verification (hmac check)
 

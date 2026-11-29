@@ -13,6 +13,8 @@ import argparse
 import os
 import sqlite3
 
+from db import connect, resolve_sqlite_path
+
 # table -> ordered list of (column, declaration)
 SCHEMA = {
     'users': [
@@ -185,8 +187,7 @@ def _create_sql(table, columns):
 
 def init_db(db_path):
     """Create missing tables/columns/indexes. Safe to run on every startup."""
-    os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
-    con = sqlite3.connect(db_path)
+    con = connect(db_path)
     try:
         for table, columns in SCHEMA.items():
             con.execute(_create_sql(table, columns))
@@ -210,7 +211,7 @@ def init_db(db_path):
 
 def make_admin(db_path, email):
     """Promote an existing user to the admin role (there is deliberately no self-serve path)."""
-    con = sqlite3.connect(db_path)
+    con = connect(db_path)
     try:
         cur = con.execute("UPDATE users SET role = 'admin', email_confirmed = 1 WHERE email = ?", (email,))
         con.commit()
@@ -220,8 +221,7 @@ def make_admin(db_path, email):
 
 
 if __name__ == '__main__':
-    default_db = os.environ.get('DATABASE_URL',
-                                os.path.join(os.path.dirname(__file__), '..', 'jobs.db'))
+    default_db = resolve_sqlite_path()
     ap = argparse.ArgumentParser(description='Initialise / migrate the OpenJobs SQLite database.')
     ap.add_argument('--db', default=default_db)
     ap.add_argument('--admin', metavar='EMAIL', help='promote this user to admin')
