@@ -49,6 +49,12 @@ SCHEMA = {
         ('county',             'TEXT'),
         ('address',            'TEXT'),
         ('visa_status',        'TEXT'),
+        ('terms_accepted_at',  'TEXT'),
+        ('terms_version',      'TEXT'),
+        ('privacy_policy_version', 'TEXT'),
+        ('marketing_consent',  'INTEGER DEFAULT 0'),
+        ('marketing_consent_at', 'TEXT'),
+        ('ai_matching_consent_at', 'TEXT'),
     ],
     'jobs': [
         ('id',                'INTEGER PRIMARY KEY AUTOINCREMENT'),

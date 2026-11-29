@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import CookieConsent from "@/components/CookieConsent";
 import Header from "@/components/Header";
+import Link from "next/link";
 import "./globals.css";
 
 const inter = Inter({
@@ -40,11 +42,17 @@ export default function RootLayout({
         </a>
         <Header />
         <main id="main">{children}</main>
+        <CookieConsent />
         <footer className="site-footer">
           <div className="foot-logo">
             Open<span>Jobs</span>
           </div>
-          © 2026 OpenJobs · AI-powered job search for Australia
+          <nav className="foot-legal" aria-label="Legal">
+            <Link href="/privacy">Privacy</Link>
+            <Link href="/terms">Terms</Link>
+            <Link href="/cookies">Cookies</Link>
+          </nav>
+          © 2026 OpenJobs · AI-powered job search for Australia &amp; Kenya
         </footer>
       </body>
     </html>
