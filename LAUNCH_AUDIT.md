@@ -2,7 +2,9 @@
 
 **Audit date:** 2026-11-29  
 **Repository:** `ROBERT15-ENG/openjobs` (default branch `main`)  
-**Auditor scope:** `main` plus open draft PR branches (no “staging” branch exists; closest is `cursor/staging-fixes-6077` as PR #2).
+**Auditor scope:** `main`, live **https://staging.openjobs.com.au/** (2026-11-29), branch **`ekip`** (Next.js + partial API fixes), and open draft PRs.
+
+**Important:** Staging and `main` are **not the same codebase state**. Staging runs **Next.js 15** (Caddy → Next, `x-powered-by: Next.js`) talking to a **Flask JSON API**. Default `main` still has critical API bugs that **`ekip`** and PR #2 fix.
 
 ---
 
@@ -10,14 +12,20 @@
 
 ### Is it ready to go live?
 
-**No.** The default branch is a **broken staging snapshot**, not a shippable product. A fresh deploy cannot list jobs, create accounts, or authenticate employers. Legal pages, cookie consent, production TLS, and email are not in place. Sixteen draft PRs contain most of the remediation work, but **none are merged to `main`**.
+**No — for the full owner mission.** Staging is a **credible job-listing MVP** (186 jobs, TLS, legal stub pages), but it does **not** deliver visa paywalls, reliable sourcing/scraping, production AI on DigitalOcean, or merge-quality `main`.
+
+**Against the owner’s AI-first / visa-subscription vision:** roughly **20–30% built**, mostly as prototypes and draft PRs.
+
+**Against a lean AU job-board launch** (browse, accounts, apply, employer post, basic legal): staging is **~60–70%** if database stability, auth hardening, and `main`/`ekip`/PR integration are fixed first.
 
 ### Rough effort remaining (technical, not calendar)
 
 | Workstream | Scope |
 |------------|--------|
 | **Merge & stabilize core** | Land PR #2, then rebase/sequence PRs #5, #8, #10, #11 (heavy `api/server.py` overlap) |
-| **Hosting & domain** | DNS for `openjobs.com.au`, TLS cert, Railway/host env vars, Gunicorn not dev `server.py`, persistent DB (not ephemeral SQLite) |
+| **Hosting & domain** | DigitalOcean App Platform (owner); merge `ekip` + PR #2; persistent SQLite volume **or** real Postgres driver; DNS for `openjobs.com.au` (apex still missing) |
+| **Database layer** | Verify `DATABASE_URL` semantics, single DB path, schema init, backups — see [Database & DigitalOcean](#database--digitalocean-hypotheses-to-verify) |
+| **Mission gap** | Visa paywall, scrapers, production Ollama, AI ops — see [Gap vs mission](#gap-vs-mission) |
 | **Secrets & compliance** | Revoke leaked Telegram token, production `SECRET_KEY`/`JWT_SECRET`, SMTP, Stripe live + webhook, counsel-reviewed privacy/terms |
 | **Smoke & CI** | Automated tests from PR #2; no CI on `main` today |
 | **Polish** | Seed jobs, remove demo logins, monitoring, backups |
@@ -26,10 +34,32 @@
 
 ### Domain / TLS (verified externally)
 
-- `openjobs.com.au` has **no DNS A/AAAA records** (`dig` returned empty; TLS handshake fails with “No address associated with hostname”).
-- This is expected pre-launch but is a **hard blocker** for public go-live.
+| Host | DNS | TLS |
+|------|-----|-----|
+| `staging.openjobs.com.au` | Resolves | **Valid** Let's Encrypt (expires 2027-01-09), HTTP/2 via Caddy |
+| `openjobs.com.au` (apex) | **No A/AAAA** | Cannot connect — hard blocker for production apex |
 
-### Smoke test on `main` (this audit)
+### Live staging smoke (2026-11-29)
+
+| Check | Result |
+|-------|--------|
+| Homepage | **200** — 186 jobs, 14 companies, SSR Next.js |
+| Job detail `/jobs/2/devops-engineer` | **200** — per-job title/description/canonical |
+| `/login`, `/register`, `/employer` | **200** |
+| `/privacy`, `/terms`, `/cookies` | **200** — short starter legal copy |
+| `/companies` | **200** |
+| `/saved`, `/user` | **404** on staging (seeker dashboard routes not deployed or renamed) |
+| `/visa`, `/pricing` | **404** — no visa paywall surface |
+| `/robots.txt` | **200** but `Disallow: /` — blocks all crawlers |
+| `/sitemap.xml` | **200** — job URLs present |
+| `/api/jobs` (public) | **404** — API is internal (`API_BASE`), not exposed at edge (good) |
+| Apply flow | Job pages → **“Log in to apply”** (apply not in Next yet per `web/README.md`) |
+| SEO | Sitewide **`noindex, nofollow`** on homepage and job pages — correct for staging, wrong for prod |
+| Performance (homepage) | TTFB ~**0.75s**, payload ~**256 KB** HTML (heavy SSR + long scraped descriptions inlined) |
+
+**Staging stack (inferred):** Next (`web/` on branch `ekip`) + Flask API; **not** the vanilla `templates/*.html` on `main` alone. Owner hosting: **DigitalOcean** (no App Platform spec committed in this repo).
+
+### Smoke test on `main` (local clone, this audit)
 
 | Check | Result |
 |-------|--------|
@@ -57,7 +87,123 @@ Branches: there is **no `staging` branch** on the remote. Staging-oriented work 
 | **#16** | `cursor/security-21-checklist-ed65` | 21-point security checklist, smoke test, admin rate limits | **Merge with platform pass** | Depends on stable `server.py` from #2 |
 | Others (#3, #7, #12–#15, etc.) | Various | Kenya localization, scrapers, seeker UX polish, admin, docs PDFs | **Post-launch or phased** | Not launch blockers for AU v1 |
 
-**Merge strategy:** `#2` → `#10` (if AI on) → `#5` → `#8` + `#11` (squash legal) → `#16` → `#4` (optional).
+**Merge strategy:** Merge **`ekip`** (Next frontend) + **#2** (API hardening) into `main` first, then `#10` → `#5` → `#8` + `#11` → `#16` → `#4` (optional).
+
+Also consider opening **PR from `ekip` → `main`** — staging already depends on it.
+
+---
+
+## Database & DigitalOcean (hypotheses to verify)
+
+The owner reports **database issues** on **DigitalOcean**. The repo contains **no** `.do/app.yaml`, Droplet bootstrap, or Managed Database wiring — ops config must be verified in the DO control panel. Everything below is a **hypothesis** until confirmed against live env vars and logs.
+
+### What the code actually does (no ORM)
+
+| Topic | Finding |
+|-------|---------|
+| **Engine** | **SQLite only** — `sqlite3.connect()` in `api/server.py`; **no** SQLAlchemy, Prisma, Drizzle, or `psycopg2` in `requirements.txt` |
+| **“PostgreSQL migration”** | `tasks.json` marks it **complete** — **inaccurate**; PR #5 `platform_db.py` still uses **SQLite** migrations |
+| **Connection config** | `DB_PATH = os.environ.get('DATABASE_URL', '../jobs.db')` — name suggests Postgres URL but code expects a **filesystem path** |
+| **Split-brain paths** | `get_db()` uses `DATABASE_URL`; `upload_resume`, `_extract_skills_fast` hard-code `../jobs.db` | 
+| **Schema init** | No startup migration on `main`; PR #2 adds `api/db_schema.py`; empty `jobs.db` → login 500 |
+| **Pooling / SSL** | N/A for SQLite; if DO Managed Postgres was provisioned, **current code cannot use it** without a rewrite |
+
+### DigitalOcean deploy (repo vs reality)
+
+| In repo | On staging (observed) |
+|---------|----------------------|
+| `railway.toml` — Flask dev server | **Next.js** production build + Caddy |
+| Single-process SQLite | API likely second component or same VM — **`API_BASE` must reach Flask** |
+| No volume spec | Staging has **186 jobs** → DB exists somewhere (persistent volume or baked image) |
+
+**Verify on DO:** App Platform components (Web = Next? API = Flask?), build commands, **mounted volume path** for `jobs.db`, env `API_BASE` / `DATABASE_URL`, internal networking, health checks.
+
+### Likely causes of DB pain (treat as hypotheses)
+
+| # | Hypothesis | Symptoms | Fix direction |
+|---|------------|----------|---------------|
+| DB-1 | `DATABASE_URL` set to `postgres://...` from DO Managed DB but app uses `sqlite3.connect(DATABASE_URL)` | Connection errors, empty app, or nonsense file named like a URL | Use **file path** on volume **or** implement Postgres (driver + schema + migrations) |
+| DB-2 | `DATABASE_URL` points to volume path on API component but **Next and API use different disks** | Jobs visible until redeploy, then “lost DB”; intermittent 500s | **One shared database** + same env on API workers |
+| DB-3 | Hardcoded `../jobs.db` in resume/skills code **≠** `DATABASE_URL` | Upload/match writes不同 DB than listings | Single `DB_PATH` helper used everywhere (PR #2 + refactor) |
+| DB-4 | Ephemeral container filesystem without volume | Fresh deploy → empty DB / no users | DO **volume mount** + backup schedule |
+| DB-5 | Schema never initialized on new volume | `no such table: users` / `jobs` | Ship `db_schema.py`; run on boot (PR #2) |
+| DB-6 | Managed Postgres **trusted sources** omit App Platform egress | “Connection refused” / timeout from app only | Add app to DB firewall; use `sslmode=require` **when** using Postgres |
+| DB-7 | Multiple Gunicorn/uwsgi workers + SQLite on network FS | `database is locked`, flaky writes | Redis queue writes, or move to Postgres, or single worker + WAL |
+| DB-8 | `main` deployed to API while staging frontend expects **fixed** `GET /api/jobs` from `ekip` | Works on staging, breaks after “sync to main” | Merge **#2** + **`ekip`** before switching production branch |
+| DB-9 | Backup/restore never tested | Owner “DB issues” after restore or migration | DO snapshots + documented restore; export cron |
+
+### Must-fix (database) — add to launch checklist
+
+See checklist items **42–49** below.
+
+---
+
+## Gap vs mission
+
+Owner mission (paraphrased) vs **code + staging + draft PRs**.
+
+### 1. AI-first job posting platform
+
+| | |
+|--|--|
+| **Exists** | Employer post/edit/kanban in Flask + Next `/employer/*`; keyword + Ollama semantic match (`api/semantic_matcher.py`, `ai_matcher.py`); skills taxonomy; job alerts concept |
+| **Partial** | AI is **optional** (Ollama localhost); employer UX on staging is Next; **apply/resume AI not wired** in Next (`web/README.md` defers apply flow) |
+| **Missing** | Hosted open-weight model on DO; AI-assisted job **authoring**; ranking as default browse experience |
+| **Effort** | **Medium** for MVP (keyword match only); **Large** for true AI-first (GPU/ollama cloud, PR #10, inference budget) |
+| **Legal** | APPs if CVs used for automated decisions — need transparency, accuracy, human review option |
+
+### 2. Find internal/hidden jobs (sourcing & aggregation) and publish
+
+| | |
+|--|--|
+| **Exists** | `api/scraper_routes.py`, `ai_filter.py` (visa/remote heuristics); ARCHITECTURE lists LinkedIn/Indeed/Remotive; staging shows **aggregated** listings (e.g. Kogan, Deputy) |
+| **Partial** | **`scrapers/` package missing** — scheduler routes dead; content likely from **manual import or offline scripts** not in repo |
+| **Missing** | Reliable scheduled ingest, dedup, attribution, employer opt-out, “source” display, compliance review |
+| **Effort** | **Large** (SEEK/Indeed **ToS** risk; PR #7/#12 are drafts) |
+| **Legal** | **High** — scraping/third-party listings may breach site ToS, copyright in descriptions, ACL / misleading conduct if presented as employer-authorized |
+
+### 3. Australian visa-sponsorship jobs behind paywall
+
+| | |
+|--|--|
+| **Exists** | `is_visa` / `visa_required` fields; `ai_filter.py` keyword detection; Telegram `/visa`; PR #12 occupation scraper (draft) |
+| **Partial** | No **`/visa` page** on staging (404); filters may exist in API but **not productized** |
+| **Missing** | **Subscription/paywall**, Stripe recurring, access control on visa-tagged jobs, human verification of sponsorship claims |
+| **Effort** | **Large** (payments + gating + content QA) |
+| **Legal** | **ACL** — charging for “visa sponsorship” listings that are wrong is misleading conduct; need disclaimers, refund policy, accurate metadata |
+
+### 4. Open-source/open-weight AI for CV review & skill matching
+
+| | |
+|--|--|
+| **Exists** | Ollama + `gemma3:4b`; `parse_resume`, `semantic_matcher`, upload pipeline |
+| **Partial** | Staging does not expose CV AI in Next apply; `ai_matcher.py` uses **hard-coded Mac path** for DB |
+| **Missing** | Production Ollama (or DO GPU droplet); PR #10 injection guards; bias/fairness review |
+| **Effort** | **Medium–Large** |
+| **Legal** | **Privacy Act** — sensitive CV data to LLM; need consent, retention, subprocessors, PR #11 export/delete |
+
+### 5. Run the company on AI (sourcing, moderation, support)
+
+| | |
+|--|--|
+| **Exists** | PR #4 chatbot + Telegram; `ai_filter` scam/heuristic flags; email templates |
+| **Partial** | Chatbot not on staging; moderation is heuristic not workflow |
+| **Missing** | Human-in-the-loop moderation, audit logs, SLA, cost controls |
+| **Effort** | **Large** post-MVP |
+| **Legal** | Automated decisions on listings/applications may need disclosure |
+
+### Lean MVP scope (recommended for launch)
+
+Ship **before** visa paywall and heavy scraping:
+
+1. **Stable DO deploy:** `ekip` Next + Flask API, **one persistent DB**, PR #2 schema + auth fixes merged to `main`.
+2. **Core flows:** register/login (cookie session), search/browse, job detail, **apply with resume upload**, employer post + kanban, SMTP emails.
+3. **Legal:** PR #11 pages + consent; counsel review; turn off `noindex` only on production host.
+4. **Payments:** employer **job post** checkout only (not visa subscription yet).
+5. **AI (phase 1):** keyword skill match + optional Ollama on a **dedicated** small GPU/VM; PR #10 before public CV upload at scale.
+6. **Content:** employer-posted jobs + **licensed** feeds (partnerships), not blind scraping.
+
+**Defer:** visa subscription paywall, SEEK scrapers, full AI ops, Telegram/chatbot, Kenya fork.
 
 ---
 
@@ -85,6 +231,14 @@ Branches: there is **no `staging` branch** on the remote. Staging-oriented work 
 | 16 | **Domain `openjobs.com.au` — no DNS / no TLS** | Site unreachable | External check this audit |
 | 17 | **Readme documents test passwords and demo accounts in UI** | Trivial account takeover if seeded in prod | `README.md` L95–109; `templates/login.html` L200–281; `templates/employer.html` L156 |
 | 18 | **Resume text sent to Ollama without hardening on `main`** | Prompt injection can poison skills DB and rankings | `ai_matcher.py` L77+; PR #10 |
+| 42 | **`DATABASE_URL` misused as Postgres URL** (hypothesis DB-1) | sqlite3 cannot speak Postgres; silent failures | `api/server.py` L71; DO env |
+| 43 | **Hardcoded `jobs.db` paths ignore `DATABASE_URL`** (DB-3) | Resume/skills write different file than API reads | `api/server.py` L120, L669, L829 |
+| 44 | **No schema init on fresh volume** (DB-5) | `no such table` after deploy | PR #2 `api/db_schema.py` |
+| 45 | **SQLite on ephemeral DO disk** (DB-4) | Data loss on redeploy — matches owner “DB issues” | DO volume + backup |
+| 46 | **`main` ≠ staging (`ekip`)** (DB-8) | Regressions when aligning branches | Merge `ekip` + #2 |
+| 47 | **No DO App spec in repo** | Undocumented deploy, mystery env | Add `.do/app.yaml` or `DEPLOY.md` |
+| 48 | **Staging `noindex` + robots Disallow: /** | Invisible to Google if copied to prod | Staging `robots.txt`; Next metadata |
+| 49 | **Apply flow not in Next staging** | Cannot complete seeker loop on live site | `web/README.md`; job → login only |
 
 ### Should fix soon (first weeks live)
 
@@ -104,6 +258,12 @@ Branches: there is **no `staging` branch** on the remote. Staging-oriented work 
 | 30 | **Scraper package missing** | Dead code paths | `api/scraper_routes.py` (per PR #2 notes) |
 | 31 | **APP 11 access/correction** — export/delete account APIs only in draft PRs | OAIC expectations for candidate data | PR #11 `GET /api/account/export`, `DELETE /api/account` |
 | 32 | **Notifiable Data Breach (NDB) process** | Legal requirement when storing PII | Document in PR #11; ops runbook still needed |
+| 50 | **Staging privacy/terms are starter copy** | Not APP-complete (no AI, retention, OAIC rights detail) | `/privacy` on staging — expand via PR #11 |
+| 51 | **Homepage lists full scraped descriptions** | Page weight ~256KB; poor LCP | Staging job cards; trim in API/Next |
+| 52 | **`/saved` and seeker dashboard 404 on staging** | Logged-in UX incomplete | `ekip` routes `/saved` vs deploy gap |
+| 53 | **SQLite “locked” under concurrency** (DB-7) | Flaky apply/save under load | Postgres or single worker |
+| 54 | **Mission: visa paywall** | No product surface | Defer or build subscription slice |
+| 55 | **Mission: scrapers** | Legal + engineering risk | Partner feeds first |
 
 ### Nice to have
 
@@ -155,13 +315,14 @@ Branches: there is **no `staging` branch** on the remote. Staging-oriented work 
 
 | Area | Finding |
 |------|---------|
-| **Hosting** | `railway.toml` / `railway.json` present; build installs requirements; **start = `python3 server.py`** |
-| **Domain/SSL** | No DNS for `openjobs.com.au`; configure registrar → Railway/custom host → ACME |
-| **Migrations** | None on `main`; PR #5 adds SQL migrations + script |
-| **Backups** | No documented SQLite/DB backup; ephemeral disk on PaaS |
-| **Monitoring/logging** | Print statements; no structured logging or APM on `main` |
-| **Health** | `/api/health` exists (shallow — does not check DB or SMTP) |
-| **Error handling** | No custom 404 on `main` (PR #8) |
+| **Hosting (owner)** | **DigitalOcean** — staging live with Caddy + Next.js; repo still documents **Railway** (`railway.toml`) only |
+| **Staging** | `staging.openjobs.com.au` — valid TLS; Next 15; Flask API via `API_BASE` (server-side) |
+| **Production apex** | `openjobs.com.au` — **no DNS** yet |
+| **Migrations** | None on `main`; PR #5 adds SQLite migrations (not Postgres) |
+| **Backups** | No documented DB backup in repo — **verify DO snapshots** |
+| **Monitoring/logging** | Print statements; no APM |
+| **Health** | Flask `/api/health` not exposed on staging edge; add DB-aware health on API component |
+| **Error handling** | Next `not-found.tsx` on `ekip`; Flask 404 stub on `main` |
 
 **Required env vars (minimum production):**
 
@@ -188,12 +349,12 @@ Branches: there is **no `staging` branch** on the remote. Staging-oriented work 
 
 ## 5. SEO, performance, accessibility, mobile
 
-| Area | Finding |
-|------|---------|
-| **SEO** | Sitemaps/robots routes exist (`robots_txt.py`, `sitemap_generator.py`, `seo_middleware.py`); placeholder OG URL |
-| **Performance** | Large monolithic `index.html`; no CDN config on `main`; Google Fonts render-blocking |
-| **Accessibility** | Some `aria-*` on modals/nav (`templates/index.html`); not audited to WCAG 2.1 AA |
-| **Mobile** | Viewport meta present; hamburger present; full mobile QA not evidenced |
+| Area | `main` (Flask templates) | **Staging (Next `ekip`)** |
+|------|--------------------------|---------------------------|
+| **SEO** | Sitemap helpers in Flask; placeholder OG URL | Per-job title/description/canonical **good**; sitewide **`noindex`** + `robots Disallow: /` |
+| **Performance** | Monolithic `index.html` | TTFB ~0.75s; **~256KB** homepage HTML |
+| **Accessibility** | Partial ARIA on legacy templates | Skip link, semantic header/nav, `aria-label` on filters |
+| **Mobile** | Hamburger in `index.html` | Responsive layout (verify hamburger on narrow viewport in QA) |
 
 ---
 
@@ -214,7 +375,14 @@ Branches: there is **no `staging` branch** on the remote. Staging-oriented work 
 
 ## Appendix: Branch inventory
 
-Remote feature branches include `cursor/staging-fixes-6077`, `cursor/openjobs-chatbot-ed65`, `cursor/resume-prompt-injection-guards-8f9d`, `cursor/platform-p1-p3-ed65`, `cursor/site-production-basics-ed65`, `cursor/au-ke-legal-compliance-8f9d`, and others. No branch named `staging`.
+| Branch | Role |
+|--------|------|
+| **`main`** | Default; **broken API** for fresh deploy |
+| **`ekip`** | **Staging frontend** (`web/` Next.js) + partial `server.py` fixes (`GET /api/jobs`, `_fmt_salary`, Redis defaults) |
+| **`cursor/staging-fixes-6077`** | PR #2 — fuller API/schema/auth fixes (not merged) |
+| Other `cursor/*` | Draft PRs — see table above |
+
+Live staging likely tracks **`ekip`** (or similar), not raw `main`.
 
 ---
 
