@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import Header from "@/components/Header";
+import { DEFAULT_OG_IMAGE, getSiteUrl, siteRobots } from "@/lib/site";
 import "./globals.css";
 
 const inter = Inter({
@@ -16,13 +17,32 @@ const jetbrains = JetBrains_Mono({
   display: "swap",
 });
 
+const siteUrl = getSiteUrl();
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: {
     default: "OpenJobs — Find Your Next Role",
     template: "%s — OpenJobs",
   },
   description:
     "OpenJobs — AI-powered job search for Australia. Browse remote, hybrid and on-site roles from top companies.",
+  robots: siteRobots(),
+  openGraph: {
+    type: "website",
+    locale: "en_AU",
+    url: siteUrl,
+    siteName: "OpenJobs",
+    images: [{ url: DEFAULT_OG_IMAGE, width: 1200, height: 630, alt: "OpenJobs" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: [DEFAULT_OG_IMAGE],
+  },
+  icons: {
+    icon: [{ url: "/icon.svg", type: "image/svg+xml" }],
+    shortcut: "/icon.svg",
+  },
 };
 
 export const viewport: Viewport = {
@@ -33,7 +53,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${jetbrains.variable}`}>
+    <html lang="en-AU" className={`${inter.variable} ${jetbrains.variable}`}>
       <body>
         <a href="#main" className="skip-link">
           Skip to main content

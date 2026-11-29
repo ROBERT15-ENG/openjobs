@@ -74,6 +74,7 @@ SCHEMA = {
         ('view_count',        'INTEGER NOT NULL DEFAULT 0'),
         ('application_count', 'INTEGER NOT NULL DEFAULT 0'),
         ('created_at',        'TEXT DEFAULT CURRENT_TIMESTAMP'),
+        ('posted_at',         'TEXT'),
         ('expires_at',        'TEXT'),
     ],
     'applications': [
