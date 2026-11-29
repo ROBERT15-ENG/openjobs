@@ -45,7 +45,8 @@
 |-------|--------|
 | Homepage | **200** — 186 jobs, 14 companies, SSR Next.js |
 | Job detail `/jobs/2/devops-engineer` | **200** — per-job title/description/canonical |
-| `/login`, `/register`, `/employer` | **200** |
+| `/login`, `/register` | **200** |
+| `/employer` | **307 → `/login`** (auth-gated — expected) |
 | `/privacy`, `/terms`, `/cookies` | **200** — short starter legal copy |
 | `/companies` | **200** |
 | `/saved`, `/user` | **404** on staging (seeker dashboard routes not deployed or renamed) |
@@ -55,7 +56,25 @@
 | `/api/jobs` (public) | **404** — API is internal (`API_BASE`), not exposed at edge (good) |
 | Apply flow | Job pages → **“Log in to apply”** (apply not in Next yet per `web/README.md`) |
 | SEO | Sitewide **`noindex, nofollow`** on homepage and job pages — correct for staging, wrong for prod |
-| Performance (homepage) | TTFB ~**0.75s**, payload ~**256 KB** HTML (heavy SSR + long scraped descriptions inlined) |
+| Performance (homepage) | TTFB ~**0.75s**, ~**256 KB** HTML (~88 KB gzipped); **16 requests** / ~112 KB transferred on hard reload; `cache-control: no-store` |
+| Console (homepage) | **No JS errors**; DevTools Issues: form fields missing `id`/`name` (informational) |
+| Internal links | **None broken** on homepage; all **189 sitemap URLs → 200** |
+| Security headers | **Missing** HSTS, CSP, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy` on `/` |
+
+### Live staging browser QA (2026-11-29)
+
+Follow-up pass: [Audit staging.openjobs.com.au](bc-cdbce3d8-f58e-5fc6-970a-ab3ce2157e15) (desktop + 390px mobile). Screenshots: `/opt/cursor/artifacts/desktop-home-devtools.webp`, `mobile-390-home-filters.webp`, etc.
+
+| Area | Finding |
+|------|---------|
+| **Mobile nav** | **No hamburger** — “Find Jobs” / “For Employers” hidden at 390px; only Log in / Sign up in header (footer links remain) |
+| **Mobile filters** | Full filter stack (~8 cards) **above** job list — long scroll before first card |
+| **Mobile layout** | No horizontal overflow; Apply button wraps awkwardly on job cards |
+| **Homepage SEO** | **No `rel=canonical`**; missing `og:url` and `og:image` (job pages have canonical + `og:url`) |
+| **Job detail SEO** | No **JobPosting** JSON-LD |
+| **Login/register meta** | Reuse generic homepage description |
+| **Data freshness** | Example: job id **2** shows close date **10 Nov 2026** but still listed **29 Nov 2026** — expired jobs not filtered; stats show **“0 New This Week”** |
+| **Legacy paths** | `/job.html`, `/jobs`, `.html` routes → **404** (use `/jobs/{id}/{slug}`) |
 
 **Staging stack (inferred):** Next (`web/` on branch `ekip`) + Flask API; **not** the vanilla `templates/*.html` on `main` alone. Owner hosting: **DigitalOcean** (no App Platform spec committed in this repo).
 
@@ -124,7 +143,7 @@ The owner reports **database issues** on **DigitalOcean**. The repo contains **n
 |---|------------|----------|---------------|
 | DB-1 | `DATABASE_URL` set to `postgres://...` from DO Managed DB but app uses `sqlite3.connect(DATABASE_URL)` | Connection errors, empty app, or nonsense file named like a URL | Use **file path** on volume **or** implement Postgres (driver + schema + migrations) |
 | DB-2 | `DATABASE_URL` points to volume path on API component but **Next and API use different disks** | Jobs visible until redeploy, then “lost DB”; intermittent 500s | **One shared database** + same env on API workers |
-| DB-3 | Hardcoded `../jobs.db` in resume/skills code **≠** `DATABASE_URL` | Upload/match writes不同 DB than listings | Single `DB_PATH` helper used everywhere (PR #2 + refactor) |
+| DB-3 | Hardcoded `../jobs.db` in resume/skills code **≠** `DATABASE_URL` | Upload/match writes to a different DB than listings | Single `DB_PATH` helper used everywhere (PR #2 + refactor) |
 | DB-4 | Ephemeral container filesystem without volume | Fresh deploy → empty DB / no users | DO **volume mount** + backup schedule |
 | DB-5 | Schema never initialized on new volume | `no such table: users` / `jobs` | Ship `db_schema.py`; run on boot (PR #2) |
 | DB-6 | Managed Postgres **trusted sources** omit App Platform egress | “Connection refused” / timeout from app only | Add app to DB firewall; use `sslmode=require` **when** using Postgres |
@@ -239,6 +258,8 @@ Ship **before** visa paywall and heavy scraping:
 | 47 | **No DO App spec in repo** | Undocumented deploy, mystery env | Add `.do/app.yaml` or `DEPLOY.md` |
 | 48 | **Staging `noindex` + robots Disallow: /** | Invisible to Google if copied to prod | Staging `robots.txt`; Next metadata |
 | 49 | **Apply flow not in Next staging** | Cannot complete seeker loop on live site | `web/README.md`; job → login only |
+| 56 | **Expired jobs still listed** | Misleading listings; poor trust | Staging job id 2 close date passed |
+| 57 | **No security headers on staging** | Clickjacking, MIME sniffing risk | HSTS/CSP/X-Frame-Options before prod |
 
 ### Should fix soon (first weeks live)
 
@@ -264,6 +285,11 @@ Ship **before** visa paywall and heavy scraping:
 | 53 | **SQLite “locked” under concurrency** (DB-7) | Flaky apply/save under load | Postgres or single worker |
 | 54 | **Mission: visa paywall** | No product surface | Defer or build subscription slice |
 | 55 | **Mission: scrapers** | Legal + engineering risk | Partner feeds first |
+| 58 | **Homepage missing canonical / og:image** | Weaker sharing and SEO on prod cutover | Staging `/` meta |
+| 59 | **JobPosting structured data** | Google Jobs eligibility | `/jobs/[id]` pages |
+| 60 | **Mobile header nav hidden** | Employers/seekers can’t reach key routes | `web` Header CSS; add drawer |
+| 61 | **SSR embeds all jobs in HTML** | 256KB+ pages as catalog grows | Pagination-only SSR or truncate summaries |
+| 62 | **Filter form a11y** | Missing id/name on fields | DevTools Issues panel |
 
 ### Nice to have
 
@@ -354,7 +380,7 @@ Ship **before** visa paywall and heavy scraping:
 | **SEO** | Sitemap helpers in Flask; placeholder OG URL | Per-job title/description/canonical **good**; sitewide **`noindex`** + `robots Disallow: /` |
 | **Performance** | Monolithic `index.html` | TTFB ~0.75s; **~256KB** homepage HTML |
 | **Accessibility** | Partial ARIA on legacy templates | Skip link, semantic header/nav, `aria-label` on filters |
-| **Mobile** | Hamburger in `index.html` | Responsive layout (verify hamburger on narrow viewport in QA) |
+| **Mobile** | Hamburger in `index.html` | **No mobile nav** on staging — main links hidden at 390px (browser QA) |
 
 ---
 
