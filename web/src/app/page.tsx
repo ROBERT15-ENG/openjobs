@@ -1,4 +1,5 @@
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
+import AdSlotServer from "@/components/ads/AdSlotServer";
 import FilterSidebar from "@/components/FilterSidebar";
 import JobCard from "@/components/JobCard";
 import Pagination from "@/components/Pagination";
@@ -121,13 +122,19 @@ export default async function HomePage({
             </div>
           ) : (
             <ul className="jobs-list">
-              {jobs.map((job) => (
-                <JobCard
-                  key={job.id}
-                  job={job}
-                  canSave={Boolean(user)}
-                  saved={saved.has(job.id)}
-                />
+              {jobs.map((job, index) => (
+                <Fragment key={job.id}>
+                  <JobCard
+                    job={job}
+                    canSave={Boolean(user)}
+                    saved={saved.has(job.id)}
+                  />
+                  {(index + 1) % 6 === 0 ? (
+                    <li className="jobs-list-ad" aria-label="Advertisement">
+                      <AdSlotServer placement="search" />
+                    </li>
+                  ) : null}
+                </Fragment>
               ))}
             </ul>
           )}
