@@ -1,6 +1,7 @@
 import type { Job } from "./types";
 import { absoluteUrl } from "./site";
 import { parseJobLocation } from "./location";
+import { usesExternalApply } from "./apply-url";
 
 const EMPLOYMENT: Record<string, string> = {
   full_time: "FULL_TIME",
@@ -71,7 +72,7 @@ export function jobPostingJsonLd(job: Job): Record<string, unknown> {
     hiringOrganization: { "@type": "Organization", name: job.company },
     description: job.description.slice(0, 5000),
     url,
-    directApply: true,
+    directApply: !usesExternalApply(job),
     ...(salary ? { baseSalary: salary } : {}),
     ...locationFields(job),
   };

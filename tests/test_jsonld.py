@@ -35,6 +35,18 @@ class JsonLdTests(unittest.TestCase):
         self.assertNotIn('streetAddress', addr)
         self.assertIn('addressLocality', addr)
 
+    def test_direct_apply_false_with_apply_url(self):
+        job = {
+            'id': 2,
+            'title': 'Scraped',
+            'company': 'Co',
+            'description': 'd',
+            'created_at': '2026-01-01',
+            'apply_url': 'https://employer.example/listing',
+        }
+        schema = job_posting_schema_dict(job, 'https://openjobs.com.au/jobs/2')
+        self.assertFalse(schema.get('directApply'))
+
     def test_remote_telecommute(self):
         job = {
             'id': 1,

@@ -78,6 +78,7 @@ SCHEMA = {
         ('featured_until',    'TEXT'),
         ('featured_payment_ref', 'TEXT'),
         ('visa_sponsorship',  "TEXT DEFAULT 'unknown'"),
+        ('apply_url',         'TEXT'),
     ],
     'applications': [
         ('id',           'INTEGER PRIMARY KEY AUTOINCREMENT'),
@@ -225,6 +226,11 @@ def init_db(db_path):
             con.execute(f'CREATE UNIQUE INDEX IF NOT EXISTS {idx} ON {table} ({", ".join(cols)})')
         for idx, table, cols in INDEXES:
             con.execute(f'CREATE INDEX IF NOT EXISTS {idx} ON {table} ({", ".join(cols)})')
+        try:
+            from job_utils import backfill_apply_urls
+            backfill_apply_urls(con)
+        except Exception:
+            pass
         con.commit()
     finally:
         con.close()

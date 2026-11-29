@@ -50,6 +50,14 @@ describe("jobPostingJsonLd", () => {
     expect(place.address.addressLocality).toBe("123 Fake Street");
   });
 
+  it("sets directApply false when apply_url is present", () => {
+    const ld = jobPostingJsonLd({
+      ...base,
+      apply_url: "https://employer.example/jobs/1",
+    });
+    expect(ld.directApply).toBe(false);
+  });
+
   it("marks remote jobs as TELECOMMUTE", () => {
     const ld = jobPostingJsonLd({ ...base, work_arrangement: "remote" });
     expect(ld.jobLocationType).toBe("TELECOMMUTE");

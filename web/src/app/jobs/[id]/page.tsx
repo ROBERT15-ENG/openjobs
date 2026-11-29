@@ -5,6 +5,7 @@ import SaveButton from "@/components/SaveButton";
 import JsonLd from "@/components/JsonLd";
 import { jobPostingJsonLd } from "@/lib/jsonld";
 import { isJobFeatured } from "@/lib/job-featured";
+import { externalApplyUrl } from "@/lib/apply-url";
 import {
   CalendarIcon,
   ClockIcon,
@@ -58,6 +59,8 @@ export default async function JobPage({ params }: { params: Params }) {
   const featured = isJobFeatured(job);
   const visa = (job.visa_sponsorship ?? "unknown").toLowerCase();
   const jsonLd = jobPostingJsonLd(job);
+  const extApply = externalApplyUrl(job);
+  const onSiteApply = !extApply;
 
   return (
     <article className="job-detail">
@@ -102,19 +105,31 @@ export default async function JobPage({ params }: { params: Params }) {
       </div>
 
       <div className="detail-actions">
-        {/* Apply stays on the legacy page until the flow is migrated */}
-        <a
-          className="btn btn-primary btn-lg"
-          href={`${LEGACY_BASE}/job?id=${job.id}`}
-        >
-          Apply for this role
-        </a>
-        {user ? (
-          <SaveButton jobId={job.id} initialSaved={saved} />
+        {extApply ? (
+          <a
+            className="btn btn-primary btn-lg"
+            href={extApply}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+          >
+            Apply on company website
+          </a>
         ) : (
-          <Link className="btn btn-ghost" href="/login">
-            Log in to save
-          </Link>
+          <>
+            <a
+              className="btn btn-primary btn-lg"
+              href={`${LEGACY_BASE}/job?id=${job.id}`}
+            >
+              Apply for this role
+            </a>
+            {user ? (
+              <SaveButton jobId={job.id} initialSaved={saved} />
+            ) : (
+              <Link className="btn btn-ghost" href="/login">
+                Log in to apply
+              </Link>
+            )}
+          </>
         )}
         {salary && <span className="job-salary">{salary}</span>}
       </div>
@@ -129,12 +144,16 @@ export default async function JobPage({ params }: { params: Params }) {
           <span className="job-meta-item">
             <ClockIcon size={15} /> Posted {timeAgo(job.created_at)}
           </span>
-          <span className="job-meta-item">
-            <UsersIcon size={15} />{" "}
-            {job.application_count === 1
-              ? "1 applicant"
-              : `${job.application_count} applicants`}
-          </span>
+          {onSiteApply ? (
+            <span className="job-meta-item">
+              <UsersIcon size={15} />{" "}
+              {job.application_count === 0
+                ? "Be the first to apply"
+                : job.application_count === 1
+                  ? "1 applicant"
+                  : `${job.application_count} applicants`}
+            </span>
+          ) : null}
           {job.expires_at && (
             <span className="job-meta-item">
               <CalendarIcon size={15} /> Closes{" "}

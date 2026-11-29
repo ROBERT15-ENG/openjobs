@@ -112,7 +112,7 @@ def job_posting_schema_dict(job: dict, canonical: str) -> dict:
         },
         "description": (job.get("description") or "")[:5000],
         "url": canonical,
-        "directApply": True,
+        "directApply": not bool((job.get("apply_url") or "").strip()),
     }
 
     if arrangement == "remote":

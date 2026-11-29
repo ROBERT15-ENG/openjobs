@@ -21,9 +21,11 @@ from semantic_matcher import rank_jobs_for_resume
 from db import connect, resolve_sqlite_path
 from db_schema import init_db
 from job_utils import (
+    apply_url_from_description,
     featured_order_clause,
     job_is_featured_active,
     normalize_visa_sponsorship,
+    validate_apply_url,
 )
 
 # SEO infrastructure
@@ -898,7 +900,7 @@ def get_jobs():
     cols = ["id","title","company","location","salary","salary_min","salary_max","salary_currency",
                "description","category","work_type","work_arrangement","skills","created_at",
                "is_active","expires_at","view_count","is_featured","featured_until",
-               "visa_sponsorship","application_count","company_rating"]
+               "visa_sponsorship","apply_url","application_count","company_rating"]
     order = featured_order_clause('?')
     jobs = db.execute(
         f"SELECT {','.join(cols)} FROM jobs WHERE {where_clause} ORDER BY {order} LIMIT ? OFFSET ?",
@@ -954,12 +956,18 @@ def create_job():
     
     employer_id = getattr(request, 'employer_id', None)
     visa = normalize_visa_sponsorship(data.get('visa_sponsorship'))
+    try:
+        apply_url = validate_apply_url(data.get('apply_url'))
+        if not apply_url:
+            apply_url = apply_url_from_description(data.get('description'))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     db.execute("""INSERT INTO jobs (
         title, company, location, description, salary, category, is_active, created_at,
         work_type, work_arrangement, salary_min, salary_max, salary_currency,
         search_summary, selling_points, video_url, expires_at, skills, employer_id,
-        company_rating, is_featured, visa_sponsorship
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        company_rating, is_featured, visa_sponsorship, apply_url
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data.get('title'),
             data.get('company'),
@@ -983,6 +991,7 @@ def create_job():
             float(data.get('company_rating', 0) or 0),
             1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0,
             visa,
+            apply_url,
         )
     )
     db.commit()
@@ -1043,19 +1052,30 @@ def update_job(job_id):
     ALLOWED = ['title', 'description', 'location', 'salary', 'salary_min', 'salary_max',
                'salary_currency', 'category', 'work_type', 'work_arrangement',
                'is_active', 'expires_at', 'skills', 'selling_points', 'video_url',
-               'visa_sponsorship']
+               'visa_sponsorship', 'apply_url']
     updates = {k: v for k, v in data.items() if k in ALLOWED}
     if 'visa_sponsorship' in updates:
         updates['visa_sponsorship'] = normalize_visa_sponsorship(updates['visa_sponsorship'])
+    if 'apply_url' in updates:
+        try:
+            updates['apply_url'] = validate_apply_url(updates['apply_url'])
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
     if _is_admin():
         for admin_key in ('is_featured', 'featured_until', 'featured_payment_ref'):
             if admin_key in data:
                 updates[admin_key] = data[admin_key]
+    db = get_db()
+    if 'description' in updates and 'apply_url' not in data:
+        parsed = apply_url_from_description(updates.get('description'))
+        if parsed:
+            row = db.execute('SELECT apply_url FROM jobs WHERE id=?', (job_id,)).fetchone()
+            if row and not (row['apply_url'] or '').strip():
+                updates['apply_url'] = parsed
     if not updates:
         return jsonify({'error': 'No valid fields to update'}), 400
     set_clause = ', '.join(f'{k} = ?' for k in updates)
     values = list(updates.values()) + [job_id]
-    db = get_db()
     if not _owns_job(db, job_id):
         return jsonify({'error': 'Job not found or not authorized'}), 404
     db.execute(f'UPDATE jobs SET {set_clause} WHERE id = ?', values)
@@ -1638,7 +1658,7 @@ def unsubscribe_search_alert():
 @require_auth
 @require_role('admin')
 def admin_bulk_jobs():
-    """Import multiple jobs (CSV row objects or JSON list). Accepts visa_sponsorship per row."""
+    """Import multiple jobs (JSON list). See docs/JOB_IMPORT.md."""
     data = request.json or {}
     rows = data.get('jobs') or data.get('rows') or []
     if not isinstance(rows, list) or not rows:
@@ -1653,22 +1673,30 @@ def admin_bulk_jobs():
         if not title or not company:
             continue
         visa = normalize_visa_sponsorship(row.get('visa_sponsorship'))
+        desc = row.get('description') or ''
+        try:
+            apply_url = validate_apply_url(row.get('apply_url'))
+            if not apply_url:
+                apply_url = apply_url_from_description(desc)
+        except ValueError:
+            continue
         db.execute(
             """INSERT INTO jobs (
                 title, company, location, description, category, is_active, created_at,
-                work_type, work_arrangement, expires_at, visa_sponsorship
-            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)""",
+                work_type, work_arrangement, expires_at, visa_sponsorship, apply_url
+            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)""",
             (
                 title,
                 company,
                 row.get('location') or '',
-                row.get('description') or '',
+                desc,
                 row.get('category') or 'General',
                 now,
                 row.get('work_type') or 'full_time',
                 row.get('work_arrangement') or 'on_site',
                 row.get('expires_at') or expires,
                 visa,
+                apply_url,
             ),
         )
         created += 1

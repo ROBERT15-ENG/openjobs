@@ -21,6 +21,7 @@ export type Job = {
   featured_until?: string | null;
   featured_active?: boolean;
   visa_sponsorship?: string | null;
+  apply_url?: string | null;
   application_count: number;
   company_rating: number;
 };

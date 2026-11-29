@@ -12,6 +12,7 @@ import {
 import { ClockIcon, MapPinIcon, UsersIcon } from "./icons";
 import SaveButton from "./SaveButton";
 import { isJobFeatured } from "@/lib/job-featured";
+import { externalApplyUrl } from "@/lib/apply-url";
 
 export default function JobCard({
   job,
@@ -28,6 +29,7 @@ export default function JobCard({
   const arrangement = arrangementLabel(job.work_arrangement);
   const featured = isJobFeatured(job);
   const visa = (job.visa_sponsorship ?? "unknown").toLowerCase();
+  const extApply = externalApplyUrl(job);
 
   return (
     <li>
@@ -48,10 +50,23 @@ export default function JobCard({
               </p>
             </div>
             <div className="job-actions">
-              {canSave && <SaveButton jobId={job.id} initialSaved={saved} />}
-              <Link className="btn-apply" href={`/jobs/${job.id}`}>
-                Apply
-              </Link>
+              {canSave && !extApply && (
+                <SaveButton jobId={job.id} initialSaved={saved} />
+              )}
+              {extApply ? (
+                <a
+                  className="btn-apply"
+                  href={extApply}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                >
+                  Apply on company website
+                </a>
+              ) : (
+                <Link className="btn-apply" href={`/jobs/${job.id}`}>
+                  Apply
+                </Link>
+              )}
             </div>
           </div>
 
