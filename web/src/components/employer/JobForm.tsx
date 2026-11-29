@@ -30,6 +30,7 @@ type Values = {
   salary_max: string;
   description: string;
   skills: string;
+  visa_sponsorship: string;
 };
 
 function fromJob(job?: Job | null, defaultCompany?: string): Values {
@@ -44,6 +45,7 @@ function fromJob(job?: Job | null, defaultCompany?: string): Values {
     salary_max: job?.salary_max ? String(job.salary_max) : "",
     description: job?.description ?? "",
     skills: job?.skills ?? "",
+    visa_sponsorship: job?.visa_sponsorship ?? "unknown",
   };
 }
 
@@ -84,6 +86,7 @@ export default function JobForm({
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean)
           .join(","),
+        visa_sponsorship: v.visa_sponsorship,
       };
       const res = await fetch(
         editing ? `/api/proxy/jobs/${job!.id}` : "/api/proxy/jobs",
@@ -186,6 +189,21 @@ export default function JobForm({
             <option value="part_time">Part-time</option>
             <option value="contract">Contract</option>
             <option value="internship">Internship</option>
+          </select>
+        </div>
+        <div className="form-group">
+          <label className="form-label" htmlFor="jf-visa">
+            Visa sponsorship
+          </label>
+          <select
+            id="jf-visa"
+            className="form-select"
+            value={v.visa_sponsorship}
+            onChange={(e) => set("visa_sponsorship", e.target.value)}
+          >
+            <option value="unknown">Not specified</option>
+            <option value="yes">Sponsorship available</option>
+            <option value="no">No sponsorship</option>
           </select>
         </div>
         <div className="form-group">

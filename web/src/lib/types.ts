@@ -18,6 +18,9 @@ export type Job = {
   views?: number;
   view_count?: number;
   is_featured: number;
+  featured_until?: string | null;
+  featured_active?: boolean;
+  visa_sponsorship?: string | null;
   application_count: number;
   company_rating: number;
 };

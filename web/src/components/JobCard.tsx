@@ -11,6 +11,7 @@ import {
 } from "@/lib/format";
 import { ClockIcon, MapPinIcon, UsersIcon } from "./icons";
 import SaveButton from "./SaveButton";
+import { isJobFeatured } from "@/lib/job-featured";
 
 export default function JobCard({
   job,
@@ -25,6 +26,8 @@ export default function JobCard({
   const skills = skillList(job).slice(0, 6);
   const workType = workTypeLabel(job.work_type);
   const arrangement = arrangementLabel(job.work_arrangement);
+  const featured = isJobFeatured(job);
+  const visa = (job.visa_sponsorship ?? "unknown").toLowerCase();
 
   return (
     <li>
@@ -53,8 +56,11 @@ export default function JobCard({
           </div>
 
           <div className="badges">
-            {job.is_featured ? (
+            {featured ? (
               <span className="badge badge-featured">★ Featured</span>
+            ) : null}
+            {visa === "yes" ? (
+              <span className="badge badge-visa">Visa sponsorship</span>
             ) : null}
             {arrangement && (
               <span className={`badge ${arrangementBadgeClass(job.work_arrangement)}`}>

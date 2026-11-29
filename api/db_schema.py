@@ -75,6 +75,9 @@ SCHEMA = {
         ('application_count', 'INTEGER NOT NULL DEFAULT 0'),
         ('created_at',        'TEXT DEFAULT CURRENT_TIMESTAMP'),
         ('expires_at',        'TEXT'),
+        ('featured_until',    'TEXT'),
+        ('featured_payment_ref', 'TEXT'),
+        ('visa_sponsorship',  "TEXT DEFAULT 'unknown'"),
     ],
     'applications': [
         ('id',           'INTEGER PRIMARY KEY AUTOINCREMENT'),
@@ -125,6 +128,22 @@ SCHEMA = {
         ('location',   'TEXT'),
         ('created_at', 'TEXT DEFAULT CURRENT_TIMESTAMP'),
     ],
+    'search_alerts': [
+        ('id',                 'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('user_id',            'INTEGER REFERENCES users(id)'),
+        ('email',              'TEXT NOT NULL'),
+        ('keywords',           'TEXT'),
+        ('location',           'TEXT'),
+        ('category',           'TEXT'),
+        ('visa_sponsorship',   'TEXT'),
+        ('frequency',          "TEXT NOT NULL DEFAULT 'weekly'"),
+        ('status',             "TEXT NOT NULL DEFAULT 'pending'"),
+        ('confirm_token',      'TEXT'),
+        ('unsubscribe_token',  'TEXT UNIQUE NOT NULL'),
+        ('confirmed_at',       'TEXT'),
+        ('last_sent_at',       'TEXT'),
+        ('created_at',         'TEXT DEFAULT CURRENT_TIMESTAMP'),
+    ],
     'kyc_documents': [
         ('id',          'INTEGER PRIMARY KEY AUTOINCREMENT'),
         ('user_id',     'INTEGER NOT NULL REFERENCES users(id)'),
@@ -174,6 +193,8 @@ UNIQUE_INDEXES = [
 
 INDEXES = [
     ('idx_jobs_active_created', 'jobs',         ['is_active', 'created_at']),
+    ('idx_jobs_visa',           'jobs',         ['visa_sponsorship']),
+    ('idx_search_alerts_status','search_alerts',['status', 'frequency']),
     ('idx_jobs_employer',       'jobs',         ['employer_id']),
     ('idx_applications_job',    'applications', ['job_id']),
     ('idx_applications_user',   'applications', ['user_id']),

@@ -20,6 +20,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from semantic_matcher import rank_jobs_for_resume
 from db import connect, resolve_sqlite_path
 from db_schema import init_db
+from job_utils import (
+    featured_order_clause,
+    job_is_featured_active,
+    normalize_visa_sponsorship,
+)
 
 # SEO infrastructure
 from seo_utils import parse_job_slug, job_canonical_url, should_noindex
@@ -81,6 +86,7 @@ limiter.init_app(app)
 app.secret_key = os.environ.get('SECRET_KEY', 'dev_secret_key_change_in_production')
 
 APP_URL = os.environ.get('APP_URL', 'http://localhost:5700')
+WEB_APP_URL = os.environ.get('WEB_APP_URL', os.environ.get('NEXT_PUBLIC_SITE_URL', APP_URL))
 OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://localhost:11434')
 
 DB_PATH = resolve_sqlite_path()
@@ -829,6 +835,7 @@ def get_jobs():
     search = request.args.get('q', '').strip()
     min_salary = request.args.get('min_salary', type=int)
     max_salary = request.args.get('max_salary', type=int)
+    visa_sponsorship = request.args.get('visa_sponsorship', '').strip().lower()
 
     # Build query
     now = datetime.datetime.now().isoformat()
@@ -877,6 +884,11 @@ def get_jobs():
         where.append("(title LIKE ? OR company LIKE ? OR description LIKE ? OR search_summary LIKE ?)")
         params.extend([f"%{search}%", f"%{search}%", f"%{search}%", f"%{search}%"])
 
+    if visa_sponsorship == 'yes':
+        where.append("visa_sponsorship = 'yes'")
+    elif visa_sponsorship == 'no':
+        where.append("visa_sponsorship = 'no'")
+
     where_clause = " AND ".join(where) if where else "1=1"
     
     # Get total count
@@ -885,16 +897,19 @@ def get_jobs():
     # Get jobs
     cols = ["id","title","company","location","salary","salary_min","salary_max","salary_currency",
                "description","category","work_type","work_arrangement","skills","created_at",
-               "is_active","expires_at","view_count","is_featured","application_count","company_rating"]
+               "is_active","expires_at","view_count","is_featured","featured_until",
+               "visa_sponsorship","application_count","company_rating"]
+    order = featured_order_clause('?')
     jobs = db.execute(
-        f"SELECT {','.join(cols)} FROM jobs WHERE {where_clause} ORDER BY is_featured DESC, created_at DESC LIMIT ? OFFSET ?",
-        params + [limit, offset]
+        f"SELECT {','.join(cols)} FROM jobs WHERE {where_clause} ORDER BY {order} LIMIT ? OFFSET ?",
+        params + [now, limit, offset]
     ).fetchall()
 
     result = []
     for j in jobs:
         row = dict(j)
         row['views'] = row.pop('view_count', 0)
+        row['featured_active'] = job_is_featured_active(row, now)
         row['salary'] = _fmt_salary(row.get('salary_min'), row.get('salary_max'), row.get('salary_currency', 'AUD'))
         result.append(row)
 
@@ -915,6 +930,7 @@ def get_job(job_id):
     if not job:
         return jsonify({'error': 'Not found'}), 404
     job = dict(job)
+    job['featured_active'] = job_is_featured_active(job)
     if job.get('salary_min') or job.get('salary_max'):
         job['salary'] = _fmt_salary(job.get('salary_min'), job.get('salary_max'), job.get('salary_currency', 'AUD'))
     return jsonify(job)
@@ -937,12 +953,13 @@ def create_job():
     expires_at = data.get('expires_at') or (datetime.datetime.now() + datetime.timedelta(days=30)).isoformat()
     
     employer_id = getattr(request, 'employer_id', None)
+    visa = normalize_visa_sponsorship(data.get('visa_sponsorship'))
     db.execute("""INSERT INTO jobs (
         title, company, location, description, salary, category, is_active, created_at,
         work_type, work_arrangement, salary_min, salary_max, salary_currency,
         search_summary, selling_points, video_url, expires_at, skills, employer_id,
-        company_rating, is_featured
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        company_rating, is_featured, visa_sponsorship
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data.get('title'),
             data.get('company'),
@@ -964,7 +981,8 @@ def create_job():
             data.get('skills', ''),
             employer_id,
             float(data.get('company_rating', 0) or 0),
-            1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0
+            1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0,
+            visa,
         )
     )
     db.commit()
@@ -994,12 +1012,26 @@ def create_job():
 def feature_job(job_id):
     data = request.json or {}
     featured = 1 if data.get('featured') in (True, 'true', '1', 1) else 0
+    featured_until = data.get('featured_until')
+    payment_ref = data.get('featured_payment_ref')
     db = get_db()
-    if not _owns_job(db, job_id):
+    if not (_owns_job(db, job_id) or _is_admin()):
         return jsonify({'error': 'Not found'}), 404
-    db.execute("UPDATE jobs SET is_featured = ? WHERE id = ?", (featured, job_id))
+    # featured_until + payment_ref are admin-only until paid featuring ships
+    if (featured_until is not None or payment_ref is not None) and not _is_admin():
+        return jsonify({'error': 'Admin required for featured_until or payment_ref'}), 403
+    db.execute(
+        "UPDATE jobs SET is_featured = ?, featured_until = ?, featured_payment_ref = ? WHERE id = ?",
+        (featured, featured_until, payment_ref, job_id),
+    )
     db.commit()
-    return jsonify({'success': True, 'is_featured': bool(featured)})
+    row = dict(db.execute("SELECT is_featured, featured_until FROM jobs WHERE id=?", (job_id,)).fetchone())
+    return jsonify({
+        'success': True,
+        'is_featured': bool(row.get('is_featured')),
+        'featured_until': row.get('featured_until'),
+        'featured_active': job_is_featured_active(row),
+    })
 
 
 @app.route('/api/jobs/<int:job_id>', methods=['PATCH'])
@@ -1010,8 +1042,15 @@ def update_job(job_id):
         return jsonify({'error': 'No update fields provided'}), 400
     ALLOWED = ['title', 'description', 'location', 'salary', 'salary_min', 'salary_max',
                'salary_currency', 'category', 'work_type', 'work_arrangement',
-               'is_active', 'expires_at', 'skills', 'selling_points', 'video_url']
+               'is_active', 'expires_at', 'skills', 'selling_points', 'video_url',
+               'visa_sponsorship']
     updates = {k: v for k, v in data.items() if k in ALLOWED}
+    if 'visa_sponsorship' in updates:
+        updates['visa_sponsorship'] = normalize_visa_sponsorship(updates['visa_sponsorship'])
+    if _is_admin():
+        for admin_key in ('is_featured', 'featured_until', 'featured_payment_ref'):
+            if admin_key in data:
+                updates[admin_key] = data[admin_key]
     if not updates:
         return jsonify({'error': 'No valid fields to update'}), 400
     set_clause = ', '.join(f'{k} = ?' for k in updates)
@@ -1487,6 +1526,155 @@ def get_crm_pipeline():
     db = get_db()
     deals = db.execute("SELECT * FROM crm_pipeline ORDER BY created_at DESC").fetchall()
     return jsonify({'success': True, 'deals': [dict(d) for d in deals]})
+
+# ============ SEARCH ALERTS (email digests) ============
+
+def _normalize_alert_frequency(raw: str) -> str:
+    f = (raw or 'weekly').strip().lower()
+    return f if f in ('daily', 'weekly') else 'weekly'
+
+
+@app.route('/api/search-alerts', methods=['POST'])
+@limiter.limit('10 per hour')
+def create_search_alert():
+    """Double opt-in saved search. Stores minimal PII (email + filters only)."""
+    data = request.json or {}
+    email = (data.get('email') or '').strip().lower()
+    if not email or '@' not in email:
+        return jsonify({'error': 'Valid email required'}), 400
+    frequency = _normalize_alert_frequency(data.get('frequency'))
+    visa = (data.get('visa_sponsorship') or '').strip().lower() or None
+    if visa and visa not in ('yes',):
+        visa = None
+
+    user_id = None
+    auth = request.headers.get('Authorization', '')
+    if auth.startswith('Bearer '):
+        payload = _decode_token(auth.split(' ', 1)[1])
+        if payload:
+            user_id = int(payload.get('user_id', 0)) or None
+
+    confirm = secrets.token_urlsafe(32)
+    unsub = secrets.token_urlsafe(32)
+    now = datetime.datetime.now().isoformat()
+    db = get_db()
+    db.execute(
+        """INSERT INTO search_alerts (
+            user_id, email, keywords, location, category, visa_sponsorship,
+            frequency, status, confirm_token, unsubscribe_token, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)""",
+        (
+            user_id,
+            email,
+            (data.get('keywords') or '').strip()[:200] or None,
+            (data.get('location') or '').strip()[:120] or None,
+            (data.get('category') or '').strip()[:80] or None,
+            visa,
+            frequency,
+            confirm,
+            unsub,
+            now,
+        ),
+    )
+    db.commit()
+    alert_id = db.execute('SELECT last_insert_rowid()').fetchone()[0]
+
+    confirm_url = f"{APP_URL}/api/search-alerts/confirm?token={confirm}"
+    try:
+        from email_notifier import send_search_alert_confirm
+        send_search_alert_confirm(email, confirm_url)
+    except Exception as e:
+        print(f"[search-alerts] confirm email error: {e}")
+        if not email_notifier.is_configured():
+            print(f"[search-alerts] confirm link (dev): {confirm_url}")
+
+    return jsonify({
+        'success': True,
+        'message': 'Check your email to confirm this alert.',
+        'alert_id': alert_id,
+        'pending': True,
+    }), 201
+
+
+@app.route('/api/search-alerts/confirm', methods=['GET'])
+def confirm_search_alert():
+    token = (request.args.get('token') or '').strip()
+    if not token:
+        return jsonify({'error': 'Missing token'}), 400
+    db = get_db()
+    row = db.execute(
+        "SELECT id, status FROM search_alerts WHERE confirm_token = ?", (token,)
+    ).fetchone()
+    if not row:
+        return jsonify({'error': 'Invalid or expired link'}), 404
+    if row['status'] == 'active':
+        return redirect(f"{WEB_APP_URL}/?alert=confirmed")
+    now = datetime.datetime.now().isoformat()
+    db.execute(
+        "UPDATE search_alerts SET status='active', confirmed_at=?, confirm_token=NULL WHERE id=?",
+        (now, row['id']),
+    )
+    db.commit()
+    return redirect(f"{WEB_APP_URL}/?alert=confirmed")
+
+
+@app.route('/api/search-alerts/unsubscribe', methods=['GET'])
+def unsubscribe_search_alert():
+    token = (request.args.get('token') or '').strip()
+    if not token:
+        return jsonify({'error': 'Missing token'}), 400
+    db = get_db()
+    row = db.execute(
+        "SELECT id FROM search_alerts WHERE unsubscribe_token = ?", (token,)
+    ).fetchone()
+    if not row:
+        return jsonify({'error': 'Invalid link'}), 404
+    db.execute("UPDATE search_alerts SET status='unsubscribed' WHERE id=?", (row['id'],))
+    db.commit()
+    return redirect(f"{WEB_APP_URL}/?alert=unsubscribed")
+
+
+@app.route('/api/admin/jobs/bulk', methods=['POST'])
+@require_auth
+@require_role('admin')
+def admin_bulk_jobs():
+    """Import multiple jobs (CSV row objects or JSON list). Accepts visa_sponsorship per row."""
+    data = request.json or {}
+    rows = data.get('jobs') or data.get('rows') or []
+    if not isinstance(rows, list) or not rows:
+        return jsonify({'error': 'Provide jobs: [ {...}, ... ]'}), 400
+    db = get_db()
+    created = 0
+    now = datetime.datetime.now().isoformat()
+    expires = (datetime.datetime.now() + datetime.timedelta(days=30)).isoformat()
+    for row in rows:
+        title = (row.get('title') or '').strip()
+        company = (row.get('company') or '').strip()
+        if not title or not company:
+            continue
+        visa = normalize_visa_sponsorship(row.get('visa_sponsorship'))
+        db.execute(
+            """INSERT INTO jobs (
+                title, company, location, description, category, is_active, created_at,
+                work_type, work_arrangement, expires_at, visa_sponsorship
+            ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)""",
+            (
+                title,
+                company,
+                row.get('location') or '',
+                row.get('description') or '',
+                row.get('category') or 'General',
+                now,
+                row.get('work_type') or 'full_time',
+                row.get('work_arrangement') or 'on_site',
+                row.get('expires_at') or expires,
+                visa,
+            ),
+        )
+        created += 1
+    db.commit()
+    return jsonify({'success': True, 'created': created})
+
 
 # ============ ADMIN ============
 @app.route('/api/admin/stats', methods=['GET'])

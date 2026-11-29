@@ -27,8 +27,9 @@ export default function FilterSidebar({ categories }: { categories: string[] }) 
   const category = sp.get("category") ?? "";
   const salary = sp.get("salary") ?? "";
   const location = sp.get("location") ?? "";
+  const visa = sp.get("visa") ?? "";
   const hasFilters = Boolean(
-    types.size || modes.size || category || salary || location || sp.get("q"),
+    types.size || modes.size || category || salary || location || visa || sp.get("q"),
   );
 
   function push(mutate: (params: URLSearchParams) => void) {
@@ -123,6 +124,22 @@ export default function FilterSidebar({ categories }: { categories: string[] }) 
             </option>
           ))}
         </select>
+      </div>
+
+      <div className="filter-card">
+        <h3>Visa sponsorship</h3>
+        <div className="filter-check-group">
+          <label className="filter-check">
+            <input
+              type="checkbox"
+              checked={visa === "yes"}
+              onChange={() =>
+                setParam("visa", visa === "yes" ? "" : "yes")
+              }
+            />
+            <span>Sponsorship available</span>
+          </label>
+        </div>
       </div>
 
       <div className="filter-card">

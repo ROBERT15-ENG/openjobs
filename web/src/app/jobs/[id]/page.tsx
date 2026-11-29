@@ -2,6 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import SaveButton from "@/components/SaveButton";
+import JsonLd from "@/components/JsonLd";
+import { jobPostingJsonLd } from "@/lib/jsonld";
+import { isJobFeatured } from "@/lib/job-featured";
 import {
   CalendarIcon,
   ClockIcon,
@@ -52,9 +55,13 @@ export default async function JobPage({ params }: { params: Params }) {
   const skills = skillList(job);
   const workType = workTypeLabel(job.work_type);
   const arrangement = arrangementLabel(job.work_arrangement);
+  const featured = isJobFeatured(job);
+  const visa = (job.visa_sponsorship ?? "unknown").toLowerCase();
+  const jsonLd = jobPostingJsonLd(job);
 
   return (
     <article className="job-detail">
+      <JsonLd data={jsonLd} />
       <Link href="/" className="back-link">
         ← All jobs
       </Link>
@@ -73,8 +80,11 @@ export default async function JobPage({ params }: { params: Params }) {
       </div>
 
       <div className="badges">
-        {job.is_featured ? (
+        {featured ? (
           <span className="badge badge-featured">★ Featured</span>
+        ) : null}
+        {visa === "yes" ? (
+          <span className="badge badge-visa">Visa sponsorship</span>
         ) : null}
         {arrangement && (
           <span className={`badge ${arrangementBadgeClass(job.work_arrangement)}`}>

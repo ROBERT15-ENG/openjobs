@@ -13,6 +13,7 @@ SMTP_PASS  = os.environ.get('SMTP_PASS', '')
 FROM_NAME  = os.environ.get('FROM_NAME', 'JobSeek')
 FROM_EMAIL = os.environ.get('FROM_EMAIL', 'noreply@jobseek.com')
 APP_URL    = os.environ.get('APP_URL', 'http://localhost:5700')
+WEB_APP_URL = os.environ.get('WEB_APP_URL', os.environ.get('NEXT_PUBLIC_SITE_URL', APP_URL))
 
 
 def _safe(text: str) -> str:
@@ -47,6 +48,66 @@ def send_email(to_email: str, subject: str, html_body: str, text_body: str = Non
         return {"success": True}
     except Exception as e:
         return {"success": False, "error": str(e)}
+
+
+def send_search_alert_confirm(to_email: str, confirm_url: str) -> dict:
+    """Double opt-in confirmation for saved search alerts."""
+    html_body = f"""
+    <html><body style="font-family:Arial,sans-serif;background:#0f0f0f;color:#fff;padding:20px;">
+        <div style="max-width:600px;margin:0 auto;">
+            <h1 style="color:#00d4ff;">Confirm your OpenJobs alert</h1>
+            <p>Please confirm you want job matches sent to <strong>{_safe(to_email)}</strong>.</p>
+            <p style="margin:24px 0;">
+                <a href="{_safe(confirm_url)}" style="background:#00d4ff;color:#000;padding:12px 24px;text-decoration:none;border-radius:8px;font-weight:bold;">Confirm alert</a>
+            </p>
+            <p style="color:#888;font-size:13px;">If you did not request this, ignore this email.</p>
+        </div>
+    </body></html>
+    """
+    return send_email(to_email, "Confirm your OpenJobs job alert", html_body)
+
+
+def send_search_alert_digest(
+    to_email: str,
+    jobs: list,
+    unsubscribe_url: str,
+    keywords: str = "",
+) -> dict:
+    """Digest of new jobs for a saved search — includes unsubscribe on every send."""
+    jobs_html = ""
+    for job in jobs[:10]:
+        title = _safe(job.get('title', 'Untitled'))
+        company = _safe(job.get('company', 'N/A'))
+        loc = _safe(job.get('location', 'Remote'))
+        salary = _safe(job.get('salary') or 'See listing')
+        jid = job.get('id')
+        link = _safe(f"{WEB_APP_URL}/jobs/{jid}" if jid else WEB_APP_URL)
+        jobs_html += f"""
+        <div style="background:#1e1e2f;padding:15px;margin:10px 0;border-radius:8px;">
+            <h3 style="margin:0 0 8px;color:#00d4ff;">{title}</h3>
+            <p style="margin:4px 0;"><strong>{company}</strong> · {loc}</p>
+            <p style="margin:4px 0;">{salary}</p>
+            <a href="{link}" style="color:#00d4ff;">View job</a>
+        </div>
+        """
+
+    subject_kw = keywords or "your saved search"
+    html_body = f"""
+    <html><body style="font-family:Arial,sans-serif;background:#0f0f0f;color:#fff;padding:20px;">
+        <div style="max-width:600px;margin:0 auto;">
+            <h1 style="color:#00d4ff;">{len(jobs)} new job{'s' if len(jobs) != 1 else ''}</h1>
+            <p>Matches for <em>{_safe(subject_kw)}</em> on OpenJobs:</p>
+            {jobs_html}
+            <hr style="border-color:#333;margin:28px 0;">
+            <p style="color:#888;font-size:12px;">
+                You received this because you subscribed to job alerts on OpenJobs (Australia &amp; Kenya).
+                <a href="{_safe(unsubscribe_url)}" style="color:#00d4ff;">Unsubscribe</a>
+            </p>
+        </div>
+    </body></html>
+    """
+    text = f"{len(jobs)} new jobs for {subject_kw}. Unsubscribe: {unsubscribe_url}"
+    return send_email(to_email, f"OpenJobs: {len(jobs)} new matches", html_body, text)
 
 
 def send_job_alert(to_email: str, user_name: str, jobs: list, keywords: str) -> dict:
