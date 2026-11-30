@@ -1,5 +1,6 @@
 import { Fragment, Suspense } from "react";
-import AdSlotServer from "@/components/ads/AdSlotServer";
+import FeaturedEmployerSlot from "@/components/ads/FeaturedEmployerSlot";
+import PlacementSlotServer from "@/components/ads/PlacementSlotServer";
 import FilterSidebar from "@/components/FilterSidebar";
 import JobCard from "@/components/JobCard";
 import Pagination from "@/components/Pagination";
@@ -100,6 +101,11 @@ export default async function HomePage({
         </div>
       </section>
 
+      <FeaturedEmployerSlot
+        country={location || undefined}
+        industry={category || undefined}
+      />
+
       <div className="main-layout">
         <Suspense fallback={null}>
           <FilterSidebar categories={categories} />
@@ -131,7 +137,12 @@ export default async function HomePage({
                   />
                   {(index + 1) % 6 === 0 ? (
                     <li className="jobs-list-ad" aria-label="Advertisement">
-                      <AdSlotServer placement="search" />
+                      <PlacementSlotServer
+                        sponsorSlot="search_infeed"
+                        adPlacement="search"
+                        country={location || undefined}
+                        industry={category || undefined}
+                      />
                     </li>
                   ) : null}
                 </Fragment>

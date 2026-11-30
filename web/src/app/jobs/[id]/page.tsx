@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import AdSlotServer from "@/components/ads/AdSlotServer";
+import PlacementSlotServer from "@/components/ads/PlacementSlotServer";
 import SaveButton from "@/components/SaveButton";
 import {
   CalendarIcon,
@@ -74,7 +74,11 @@ export default async function JobPage({ params }: { params: Params }) {
       </div>
 
       <div className="badges">
-        {job.is_featured ? (
+        {job.sponsor_featured ? (
+          <span className="badge badge-sponsored-featured" title="Sponsored featured listing">
+            ★ Featured
+          </span>
+        ) : job.is_featured ? (
           <span className="badge badge-featured">★ Featured</span>
         ) : null}
         {arrangement && (
@@ -143,6 +147,15 @@ export default async function JobPage({ params }: { params: Params }) {
           <div className="job-desc">{job.description}</div>
         </section>
 
+        {job.is_visa ? (
+          <div className="job-visa-sponsor-block" aria-label="Sponsored">
+            <PlacementSlotServer
+              sponsorSlot="visa_job_banner"
+              adPlacement="job_detail"
+            />
+          </div>
+        ) : null}
+
         {skills.length > 0 && (
           <section className="detail-section">
             <h2>Skills</h2>
@@ -157,9 +170,6 @@ export default async function JobPage({ params }: { params: Params }) {
         )}
       </div>
 
-      <div className="job-detail-ad-block" aria-label="Advertisement">
-        <AdSlotServer placement="job_detail" />
-      </div>
     </article>
   );
 }

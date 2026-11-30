@@ -53,7 +53,14 @@ export default function JobCard({
           </div>
 
           <div className="badges">
-            {job.is_featured ? (
+            {job.sponsor_featured ? (
+              <span
+                className="badge badge-sponsored-featured"
+                title="Sponsored featured listing"
+              >
+                ★ Featured
+              </span>
+            ) : job.is_featured ? (
               <span className="badge badge-featured">★ Featured</span>
             ) : null}
             {arrangement && (
