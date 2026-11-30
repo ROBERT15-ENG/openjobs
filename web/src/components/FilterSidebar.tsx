@@ -2,6 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { ARRANGEMENT_LABELS, WORK_TYPE_LABELS } from "@/lib/format";
+import VisaFilterPro from "@/components/VisaFilterPro";
 
 const CITIES = ["Sydney", "Melbourne", "Brisbane", "Perth", "Adelaide"];
 
@@ -18,7 +19,13 @@ function parseMulti(value: string | null): Set<string> {
   return new Set((value ?? "").split(",").filter(Boolean));
 }
 
-export default function FilterSidebar({ categories }: { categories: string[] }) {
+export default function FilterSidebar({
+  categories,
+  proAccess,
+}: {
+  categories: string[];
+  proAccess: boolean;
+}) {
   const router = useRouter();
   const sp = useSearchParams();
 
@@ -126,21 +133,7 @@ export default function FilterSidebar({ categories }: { categories: string[] }) 
         </select>
       </div>
 
-      <div className="filter-card">
-        <h3>Visa sponsorship</h3>
-        <div className="filter-check-group">
-          <label className="filter-check">
-            <input
-              type="checkbox"
-              checked={visa === "yes"}
-              onChange={() =>
-                setParam("visa", visa === "yes" ? "" : "yes")
-              }
-            />
-            <span>Sponsorship available</span>
-          </label>
-        </div>
-      </div>
+      <VisaFilterPro proAccess={proAccess} />
 
       <div className="filter-card">
         <h3>Major cities</h3>

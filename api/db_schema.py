@@ -50,6 +50,14 @@ SCHEMA = {
         ('county',             'TEXT'),
         ('address',            'TEXT'),
         ('visa_status',        'TEXT'),
+        ('pro_trial_started_at', 'TEXT'),
+        ('pro_trial_ends_at',    'TEXT'),
+        ('pro_status',           "TEXT DEFAULT 'none'"),
+        ('pro_current_period_end', 'TEXT'),
+        ('stripe_customer_id',   'TEXT'),
+        ('stripe_subscription_id', 'TEXT'),
+        ('pro_trial_reminder_2d_sent', 'INTEGER NOT NULL DEFAULT 0'),
+        ('pro_trial_expired_email_sent', 'INTEGER NOT NULL DEFAULT 0'),
     ],
     'jobs': [
         ('id',                'INTEGER PRIMARY KEY AUTOINCREMENT'),
@@ -81,6 +89,8 @@ SCHEMA = {
         ('featured_payment_ref', 'TEXT'),
         ('visa_sponsorship',  "TEXT DEFAULT 'unknown'"),
         ('apply_url',         'TEXT'),
+        ('sponsorship_likelihood', 'INTEGER'),
+        ('onshore_only',      'INTEGER NOT NULL DEFAULT 0'),
     ],
     'applications': [
         ('id',           'INTEGER PRIMARY KEY AUTOINCREMENT'),

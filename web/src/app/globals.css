@@ -666,6 +666,43 @@ button {
 .badge-internship { background: rgba(236, 72, 153, 0.12); color: #f472b6; }
 .badge-featured { background: rgba(251, 191, 36, 0.15); color: #fbbf24; }
 .badge-visa { background: rgba(34, 197, 94, 0.12); color: #4ade80; }
+.badge-likelihood { background: rgba(56, 189, 248, 0.12); color: #38bdf8; }
+.badge-onshore { background: rgba(244, 114, 182, 0.12); color: #f472b6; }
+.badge-pro-lock {
+  background: rgba(148, 163, 184, 0.15);
+  color: #cbd5e1;
+  white-space: normal;
+  max-width: 100%;
+}
+.badge-pro-lock-sm { font-size: 0.7rem; }
+.pro-lock-cta { color: var(--color-primary); font-weight: 700; margin-left: 0.25rem; }
+.filter-pro-lock { border-color: rgba(0, 212, 255, 0.25); }
+.filter-pro-copy { font-size: var(--type-small); color: var(--color-text-muted); margin-bottom: 0.75rem; }
+.pro-chip {
+  font-size: var(--type-caption);
+  padding: 0.35rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  text-decoration: none;
+  color: var(--color-text);
+}
+.pro-chip-trial { border-color: rgba(0, 212, 170, 0.4); color: var(--color-primary); }
+.pro-chip-launch { border-color: rgba(251, 191, 36, 0.35); color: #fbbf24; }
+.pro-page, .account-page, .legal-page { max-width: 720px; margin: 0 auto; padding: 2rem 1rem 4rem; }
+.pro-lede { line-height: 1.6; margin-bottom: 1.25rem; }
+.pro-feature-list { margin: 0 0 1.5rem 1.25rem; line-height: 1.7; }
+.pro-plan-card, .account-card {
+  padding: 1.5rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background: var(--color-card);
+  margin-bottom: 1.5rem;
+}
+.pro-price { font-size: 1.35rem; font-weight: 700; margin: 0.5rem 0 1rem; }
+.pro-note, .legal-draft { color: var(--color-text-muted); font-size: var(--type-small); }
+.pro-legal ul { margin-left: 1.25rem; line-height: 1.8; }
+.pro-acl { font-size: var(--type-small); color: var(--color-text-muted); margin-top: 1rem; }
+.pro-subscribe-actions { margin-top: 1rem; }
 
 .alert-signup-card {
   margin-top: 2rem;

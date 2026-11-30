@@ -16,6 +16,8 @@ import {
 } from "@/components/icons";
 import { getJob, getSavedJobIds } from "@/lib/api";
 import { getSessionUser } from "@/lib/session";
+import { buildProContext } from "@/lib/pro";
+import VisaProBadges from "@/components/VisaProBadges";
 import {
   WORK_TYPE_BADGE,
   arrangementBadgeClass,
@@ -51,6 +53,7 @@ export default async function JobPage({ params }: { params: Params }) {
   if (!Number.isInteger(jobId) || jobId <= 0) notFound();
 
   const [job, user] = await Promise.all([getJob(jobId), getSessionUser()]);
+  const pro = await buildProContext(user);
   if (!job) notFound();
 
   const saved = user ? (await getSavedJobIds(user.id)).includes(jobId) : false;
@@ -59,7 +62,6 @@ export default async function JobPage({ params }: { params: Params }) {
   const workType = workTypeLabel(job.work_type);
   const arrangement = arrangementLabel(job.work_arrangement);
   const featured = isJobFeatured(job);
-  const visa = (job.visa_sponsorship ?? "unknown").toLowerCase();
   const jsonLd = jobPostingJsonLd(job);
   const extApply = externalApplyUrl(job);
   const onSiteApply = !extApply;
@@ -88,9 +90,7 @@ export default async function JobPage({ params }: { params: Params }) {
         {featured ? (
           <span className="badge badge-featured">★ Featured</span>
         ) : null}
-        {visa === "yes" ? (
-          <span className="badge badge-visa">Visa sponsorship</span>
-        ) : null}
+        <VisaProBadges job={job} proAccess={pro.pro_access} />
         {arrangement && (
           <span className={`badge ${arrangementBadgeClass(job.work_arrangement)}`}>
             {arrangement}
