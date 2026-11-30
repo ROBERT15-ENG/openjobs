@@ -75,6 +75,8 @@ SCHEMA = {
         ('application_count', 'INTEGER NOT NULL DEFAULT 0'),
         ('created_at',        'TEXT DEFAULT CURRENT_TIMESTAMP'),
         ('expires_at',        'TEXT'),
+        ('is_visa',             'INTEGER NOT NULL DEFAULT 0'),
+        ('sponsor_featured',    'INTEGER NOT NULL DEFAULT 0'),
     ],
     'applications': [
         ('id',           'INTEGER PRIMARY KEY AUTOINCREMENT'),
@@ -163,6 +165,24 @@ SCHEMA = {
         ('model',       'TEXT'),
         ('created_at',  'TEXT DEFAULT CURRENT_TIMESTAMP'),
     ],
+    'sponsors': [
+        ('id',               'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('name',             'TEXT NOT NULL'),
+        ('logo_url',         'TEXT'),
+        ('link_url',         'TEXT NOT NULL'),
+        ('tagline',          'TEXT'),
+        ('slot_type',        'TEXT NOT NULL'),
+        ('start_date',       'TEXT'),
+        ('end_date',         'TEXT'),
+        ('active',           'INTEGER NOT NULL DEFAULT 1'),
+        ('target_industry',  'TEXT'),
+        ('target_country',   'TEXT'),
+        ('employer_name',    'TEXT'),
+        ('impressions',      'INTEGER NOT NULL DEFAULT 0'),
+        ('clicks',           'INTEGER NOT NULL DEFAULT 0'),
+        ('created_at',       'TEXT DEFAULT CURRENT_TIMESTAMP'),
+        ('updated_at',       'TEXT'),
+    ],
 }
 
 # Constraints that cannot be expressed as a column declaration.
@@ -177,6 +197,7 @@ INDEXES = [
     ('idx_jobs_employer',       'jobs',         ['employer_id']),
     ('idx_applications_job',    'applications', ['job_id']),
     ('idx_applications_user',   'applications', ['user_id']),
+    ('idx_sponsors_slot_active', 'sponsors', ['slot_type', 'active']),
 ]
 
 

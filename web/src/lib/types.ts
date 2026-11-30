@@ -18,6 +18,8 @@ export type Job = {
   views?: number;
   view_count?: number;
   is_featured: number;
+  sponsor_featured?: boolean | number;
+  is_visa?: boolean | number;
   application_count: number;
   company_rating: number;
 };

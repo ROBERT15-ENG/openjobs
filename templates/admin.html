@@ -125,6 +125,7 @@
     <div class="nav-item" onclick="switchTab('applications')"><span class="icon">📥</span> Applications</div>
     <div class="nav-item" onclick="switchTab('users')"><span class="icon">👥</span> Users</div>
     <div class="nav-item" onclick="switchTab('analytics')"><span class="icon">📈</span> Analytics</div>
+    <div class="nav-item" onclick="switchTab('sponsors')"><span class="icon">🤝</span> Sponsors</div>
     <div class="nav-item" onclick="switchTab('settings')"><span class="icon">⚙️</span> Settings</div>
   </aside>
 
@@ -305,6 +306,46 @@
       </div>
     </div>
 
+    <!-- ── SPONSORS ── -->
+    <div class="tab-content" id="tab-sponsors">
+      <h2 class="page-title">Direct Sponsors</h2>
+      <p class="page-sub">Manage featured employer, in-feed, and visa-banner slots. Metrics are aggregated impressions and clicks.</p>
+      <div class="alert alert-success" id="sponsorAlert" style="display:none"></div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">➕ Add sponsor</div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:0.75rem">
+          <input type="text" class="search-input" id="spName" placeholder="Sponsor name">
+          <input type="url" class="search-input" id="spLink" placeholder="https://landing-page">
+          <input type="url" class="search-input" id="spLogo" placeholder="Logo URL (optional)">
+          <select class="search-input" id="spSlot">
+            <option value="featured_employer">featured_employer</option>
+            <option value="search_infeed">search_infeed</option>
+            <option value="visa_job_banner">visa_job_banner</option>
+          </select>
+          <input type="text" class="search-input" id="spTagline" placeholder="Tagline" style="grid-column:1/-1">
+          <input type="date" class="search-input" id="spStart" title="Start date">
+          <input type="date" class="search-input" id="spEnd" title="End date (optional)">
+          <input type="text" class="search-input" id="spCountry" placeholder="Target country (optional)">
+          <input type="text" class="search-input" id="spIndustry" placeholder="Target industry (optional)">
+          <button class="btn btn-primary" style="grid-column:1/-1" onclick="createSponsor()">Save sponsor</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">📊 Performance</div>
+          <button class="btn btn-ghost" onclick="loadSponsors()">Refresh</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Name</th><th>Slot</th><th>Active</th><th>Impressions</th><th>Clicks</th><th>CTR</th><th>Actions</th></tr></thead>
+            <tbody id="sponsorsTable"><tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--text-muted)">Loading…</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
     <!-- ── SETTINGS ── -->
     <div class="tab-content" id="tab-settings">
       <h2 class="page-title">System Settings</h2>
@@ -382,7 +423,8 @@
     const tabEl = document.getElementById('tab-' + name);
     if (tabEl) tabEl.classList.add('active');
     const navItems = document.querySelectorAll('.nav-item');
-    const names = ['overview','jobs','applications','users','analytics','settings'];
+    const names = ['overview','jobs','applications','users','analytics','sponsors','settings'];
+    if (name === 'sponsors') loadSponsors();
     const idx = names.indexOf(name);
     if (idx >= 0 && navItems[idx]) navItems[idx].classList.add('active');
     window.scrollTo({top: 0, behavior: 'smooth'});
@@ -697,6 +739,89 @@
         </td>
       </tr>`;
     }).join('');
+  }
+
+  function loadSponsors() {
+    Promise.all([
+      authFetch('/api/admin/sponsors').then(r => r.json()),
+      authFetch('/api/admin/sponsors/report').then(r => r.json())
+    ]).then(([listResp, reportResp]) => {
+      const sponsors = (listResp.sponsors || []);
+      const metrics = {};
+      (reportResp.sponsors || []).forEach(s => { metrics[s.id] = s; });
+      const tbody = document.getElementById('sponsorsTable');
+      if (!sponsors.length) {
+        tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--text-muted)">No sponsors yet</td></tr>';
+        return;
+      }
+      tbody.innerHTML = sponsors.map(s => {
+        const m = metrics[s.id] || s;
+        const imp = m.impressions || 0;
+        const clk = m.clicks || 0;
+        const ctr = imp ? ((clk / imp) * 100).toFixed(1) + '%' : '—';
+        const active = s.active ? 'badge-active' : 'badge-inactive';
+        return `<tr>
+          <td class="title-cell">${escHtml(s.name)}</td>
+          <td class="muted">${escHtml(s.slot_type)}</td>
+          <td><span class="badge ${active}">${s.active ? 'Active' : 'Off'}</span></td>
+          <td>${imp.toLocaleString()}</td>
+          <td>${clk.toLocaleString()}</td>
+          <td>${ctr}</td>
+          <td>
+            ${s.active ? `<button class="btn-sm danger" onclick="deactivateSponsor(${s.id})">Deactivate</button>` : '—'}
+          </td>
+        </tr>`;
+      }).join('');
+    }).catch(() => {
+      document.getElementById('sponsorsTable').innerHTML =
+        '<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--error)">Could not load sponsors (admin login required)</td></tr>';
+    });
+  }
+
+  async function createSponsor() {
+    const body = {
+      name: document.getElementById('spName').value.trim(),
+      link_url: document.getElementById('spLink').value.trim(),
+      logo_url: document.getElementById('spLogo').value.trim() || null,
+      tagline: document.getElementById('spTagline').value.trim() || null,
+      slot_type: document.getElementById('spSlot').value,
+      start_date: document.getElementById('spStart').value || null,
+      end_date: document.getElementById('spEnd').value || null,
+      target_country: document.getElementById('spCountry').value.trim() || null,
+      target_industry: document.getElementById('spIndustry').value.trim() || null,
+      active: true
+    };
+    if (!body.name || !body.link_url) {
+      showAlert('sponsorAlert', 'error', 'Name and link URL are required.');
+      return;
+    }
+    try {
+      const res = await authFetch('/api/admin/sponsors', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body)
+      });
+      if (res.ok) {
+        showAlert('sponsorAlert', 'success', 'Sponsor saved.');
+        loadSponsors();
+      } else {
+        const err = await res.json().catch(() => ({}));
+        showAlert('sponsorAlert', 'error', err.error || 'Could not save sponsor.');
+      }
+    } catch {
+      showAlert('sponsorAlert', 'error', 'Server error saving sponsor.');
+    }
+  }
+
+  async function deactivateSponsor(id) {
+    if (!confirm('Deactivate this sponsor? It will stop showing immediately.')) return;
+    try {
+      const res = await authFetch('/api/admin/sponsors/' + id + '/deactivate', { method: 'POST' });
+      if (res.ok) {
+        showAlert('sponsorAlert', 'success', 'Sponsor deactivated.');
+        loadSponsors();
+      }
+    } catch {}
   }
 
   function showAlert(id, type, msg) {

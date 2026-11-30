@@ -20,6 +20,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from semantic_matcher import rank_jobs_for_resume
 from db import connect, resolve_sqlite_path
 from db_schema import init_db
+from location_utils import sanitize_public_location
+from sponsors import register_sponsor_routes
 
 # SEO infrastructure
 from seo_utils import parse_job_slug, job_canonical_url, should_noindex
@@ -797,6 +799,41 @@ def _force_https():
 
 # ============ JOBS ============
 
+def _detect_is_visa(title, description):
+    try:
+        from ai_filter import fallback_analyze
+        return (
+            1
+            if fallback_analyze(
+                {"title": title or "", "description": description or ""}
+            )["is_visa"]
+            else 0
+        )
+    except Exception:
+        text = f"{title or ''} {description or ''}".lower()
+        visa_kw = [
+            "visa",
+            "sponsorship",
+            "relocation",
+            "work permit",
+            "h1b",
+            "permit",
+            "relocate",
+        ]
+        return 1 if any(k in text for k in visa_kw) else 0
+
+
+def _job_public_dict(job):
+    if job is None:
+        return job
+    d = dict(job)
+    if "location" in d:
+        d["location"] = sanitize_public_location(d.get("location"))
+    d["is_visa"] = bool(d.get("is_visa"))
+    d["sponsor_featured"] = bool(d.get("sponsor_featured"))
+    return d
+
+
 def _fmt_salary(salary_min, salary_max, currency='AUD'):
     """Human-readable salary range, e.g. 'AUD 80,000 – 120,000'. Empty string if unknown."""
     currency = currency or 'AUD'
@@ -885,7 +922,8 @@ def get_jobs():
     # Get jobs
     cols = ["id","title","company","location","salary","salary_min","salary_max","salary_currency",
                "description","category","work_type","work_arrangement","skills","created_at",
-               "is_active","expires_at","view_count","is_featured","application_count","company_rating"]
+               "is_active","expires_at","view_count","is_featured","sponsor_featured","is_visa",
+               "application_count","company_rating"]
     jobs = db.execute(
         f"SELECT {','.join(cols)} FROM jobs WHERE {where_clause} ORDER BY is_featured DESC, created_at DESC LIMIT ? OFFSET ?",
         params + [limit, offset]
@@ -896,7 +934,7 @@ def get_jobs():
         row = dict(j)
         row['views'] = row.pop('view_count', 0)
         row['salary'] = _fmt_salary(row.get('salary_min'), row.get('salary_max'), row.get('salary_currency', 'AUD'))
-        result.append(row)
+        result.append(_job_public_dict(row))
 
     return jsonify({
         'jobs': result,
@@ -917,7 +955,7 @@ def get_job(job_id):
     job = dict(job)
     if job.get('salary_min') or job.get('salary_max'):
         job['salary'] = _fmt_salary(job.get('salary_min'), job.get('salary_max'), job.get('salary_currency', 'AUD'))
-    return jsonify(job)
+    return jsonify(_job_public_dict(job))
 
 @app.route('/api/jobs', methods=['POST'])
 @require_auth
@@ -937,16 +975,18 @@ def create_job():
     expires_at = data.get('expires_at') or (datetime.datetime.now() + datetime.timedelta(days=30)).isoformat()
     
     employer_id = getattr(request, 'employer_id', None)
+    safe_location = sanitize_public_location(data.get('location'))
+    is_visa = _detect_is_visa(data.get('title'), data.get('description'))
     db.execute("""INSERT INTO jobs (
         title, company, location, description, salary, category, is_active, created_at,
         work_type, work_arrangement, salary_min, salary_max, salary_currency,
         search_summary, selling_points, video_url, expires_at, skills, employer_id,
-        company_rating, is_featured
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        company_rating, is_featured, is_visa, sponsor_featured
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data.get('title'),
             data.get('company'),
-            data.get('location'),
+            safe_location,
             data.get('description'),
             data.get('salary') or '',
             data.get('category', 'General'),
@@ -964,7 +1004,9 @@ def create_job():
             data.get('skills', ''),
             employer_id,
             float(data.get('company_rating', 0) or 0),
-            1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0
+            1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0,
+            is_visa,
+            0,
         )
     )
     db.commit()
@@ -1014,11 +1056,20 @@ def update_job(job_id):
     updates = {k: v for k, v in data.items() if k in ALLOWED}
     if not updates:
         return jsonify({'error': 'No valid fields to update'}), 400
-    set_clause = ', '.join(f'{k} = ?' for k in updates)
-    values = list(updates.values()) + [job_id]
+    if 'location' in updates:
+        updates['location'] = sanitize_public_location(updates['location'])
     db = get_db()
     if not _owns_job(db, job_id):
         return jsonify({'error': 'Job not found or not authorized'}), 404
+    if 'title' in updates or 'description' in updates:
+        row = db.execute(
+            "SELECT title, description FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        title = updates.get('title', row['title'])
+        desc = updates.get('description', row['description'])
+        updates['is_visa'] = _detect_is_visa(title, desc)
+    set_clause = ', '.join(f'{k} = ?' for k in updates)
+    values = list(updates.values()) + [job_id]
     db.execute(f'UPDATE jobs SET {set_clause} WHERE id = ?', values)
     db.commit()
     updated = db.execute('SELECT * FROM jobs WHERE id = ?', (job_id,)).fetchone()
@@ -2213,6 +2264,14 @@ def kyc_admin_verify(user_id):
     db.commit()
     return jsonify({'success': True, 'kyc_status': new_status})
 
+
+register_sponsor_routes(
+    app,
+    get_db=get_db,
+    require_auth=require_auth,
+    require_role=require_role,
+    limiter=limiter,
+)
 
 
 if __name__ == '__main__':

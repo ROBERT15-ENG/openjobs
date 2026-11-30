@@ -1031,6 +1031,96 @@ button {
   width: 100%;
 }
 
+.featured-employer-slot {
+  max-width: 1120px;
+  margin: 0 auto 1.5rem;
+  padding: 0 1.25rem;
+}
+
+.job-visa-sponsor-block {
+  margin-top: 1.5rem;
+}
+
+.sponsor-card {
+  width: 100%;
+}
+
+.sponsor-card-inner {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.15rem 1.35rem;
+  border-radius: var(--radius-lg);
+  border: 1px solid rgba(0, 212, 170, 0.25);
+  background: linear-gradient(
+    135deg,
+    rgba(0, 212, 170, 0.1),
+    rgba(24, 24, 31, 0.95)
+  );
+  color: var(--color-text);
+  text-decoration: none;
+  transition: border-color 0.2s, transform 0.2s;
+}
+
+.sponsor-card-inner:hover {
+  border-color: var(--color-primary);
+  transform: translateY(-1px);
+}
+
+.sponsor-card--featured_employer .sponsor-card-inner {
+  padding: 1.35rem 1.5rem;
+}
+
+.sponsor-logo {
+  flex-shrink: 0;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-md);
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 1.25rem;
+  color: var(--color-primary);
+  overflow: hidden;
+}
+
+.sponsor-logo-img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+}
+
+.sponsor-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.sponsor-name {
+  font-size: var(--type-h3);
+  font-weight: 700;
+  margin-bottom: 0.25rem;
+}
+
+.sponsor-tagline {
+  font-size: var(--type-small);
+  color: var(--color-text-muted);
+  line-height: 1.45;
+}
+
+.sponsor-cta {
+  flex-shrink: 0;
+  font-size: var(--type-small);
+  font-weight: 600;
+  color: var(--color-primary);
+}
+
+.badge-sponsored-featured {
+  background: rgba(192, 132, 252, 0.15);
+  color: var(--color-accent);
+}
+
 /* ── Openjobs Pro landing ── */
 .pro-page {
   max-width: 640px;
