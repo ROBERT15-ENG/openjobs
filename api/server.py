@@ -49,6 +49,18 @@ from phone_utils import normalize_phone, validate_phone
 from salary_utils import annualize, format_salary_range
 from screening_templates import templates_for_country
 import notification_channels
+from pro_subscription import (
+    handle_stripe_event,
+    is_launch_free_period,
+    maybe_start_trial_on_register,
+    payments_mode,
+    pro_public_config,
+    pro_user_payload,
+    start_pro_trial,
+    stripe_pro_configured,
+    user_has_pro,
+    verify_stripe_signature,
+)
 
 # SEO infrastructure
 from seo_utils import parse_job_slug, job_canonical_url, should_noindex
@@ -245,6 +257,25 @@ def require_role(*roles):
 def _is_admin():
     return getattr(request, 'user_role', None) == 'admin'
 
+
+def _optional_request_user_row():
+    """Authenticated user row, or None for anonymous / invalid token."""
+    auth = request.headers.get('Authorization', '')
+    if not auth.startswith('Bearer '):
+        return None
+    token = auth.split(' ', 1)[1]
+    if _is_token_blocked(token):
+        return None
+    payload = _decode_token(token)
+    if not payload:
+        return None
+    uid = int(payload.get('user_id', 0))
+    if not uid:
+        return None
+    db = get_db()
+    row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
+    return dict(row) if row else None
+
 # ============ AUTH ============
 def hash_password(password):
     return generate_password_hash(password)
@@ -267,13 +298,16 @@ def _validate_password(password: str):
     return None
 
 def _user_payload(user):
-    return {
-        'id': user['id'],
-        'name': user['name'],
-        'email': user['email'],
-        'role': user['role'],
-        'employer_id': user['id'] if user['role'] == 'employer' else None,
+    u = dict(user)
+    base = {
+        'id': u['id'],
+        'name': u['name'],
+        'email': u['email'],
+        'role': u['role'],
+        'employer_id': u['id'] if u['role'] == 'employer' else None,
     }
+    base.update(pro_user_payload(u))
+    return base
 
 def _start_email_confirmation(db, user_id, email, name):
     """Create a confirmation token and email it.
@@ -317,6 +351,8 @@ def _register_user(name, email, password, role, company=None):
         (name, email, hash_password(password), role, company, datetime.datetime.now().isoformat()))
     db.commit()
     user_id = cur.lastrowid
+    if role == 'user':
+        maybe_start_trial_on_register(db, user_id, role)
 
     confirmed = _start_email_confirmation(db, user_id, email, name)
     user = {'id': user_id, 'name': name, 'email': email, 'role': role}
@@ -349,7 +385,7 @@ def login():
     password = data.get('password', '')
 
     db = get_db()
-    user = db.execute("SELECT id, name, email, password_hash, role, email_confirmed FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
+    user = db.execute("SELECT * FROM users WHERE LOWER(email) = ?", (email,)).fetchone()
 
     if not user or not verify_password(password, user['password_hash']):
         return jsonify({'error': 'Invalid credentials'}), 401
@@ -574,11 +610,7 @@ def logout():
 @require_auth
 def me():
     db = get_db()
-    user = db.execute(
-        "SELECT id, name, email, role, skills, phone, company, preferred_location, "
-        "country, employer_country, county, created_at FROM users WHERE id = ?",
-        (request.user_id,),
-    ).fetchone()
+    user = db.execute("SELECT * FROM users WHERE id = ?", (request.user_id,)).fetchone()
     if not user:
         return jsonify({'error': 'User not found'}), 404
     user_dict = dict(user)
@@ -586,6 +618,7 @@ def me():
     if user_dict['role'] == 'employer' and not user_dict.get('employer_country'):
         user_dict['employer_country'] = user_dict.get('country') or 'AU'
     user_dict['timezone'] = employer_timezone(user_dict.get('employer_country') or user_dict.get('country'))
+    user_dict.update(pro_user_payload(user_dict))
     return jsonify({'user': user_dict})
 
 
@@ -905,8 +938,13 @@ def get_jobs():
         where.append("(title LIKE ? OR company LIKE ? OR description LIKE ? OR search_summary LIKE ?)")
         params.extend([f"%{search}%", f"%{search}%", f"%{search}%", f"%{search}%"])
 
+    visa_filter_blocked = False
     if visa_sponsorship == 'yes':
-        where.append("visa_sponsorship = 'yes'")
+        viewer = _optional_request_user_row()
+        if user_has_pro(viewer):
+            where.append("visa_sponsorship = 'yes'")
+        else:
+            visa_filter_blocked = True
     elif visa_sponsorship == 'no':
         where.append("visa_sponsorship = 'no'")
 
@@ -919,7 +957,8 @@ def get_jobs():
     cols = ["id","title","company","location","salary","salary_min","salary_max","salary_currency",
                "description","category","work_type","work_arrangement","skills","created_at",
                "is_active","expires_at","view_count","is_featured","featured_until",
-               "visa_sponsorship","apply_url","application_count","company_rating"]
+               "visa_sponsorship","apply_url","application_count","company_rating",
+               "sponsorship_likelihood","onshore_only"]
     order = featured_order_clause('?')
     jobs = db.execute(
         f"SELECT {','.join(cols)} FROM jobs WHERE {where_clause} ORDER BY {order} LIMIT ? OFFSET ?",
@@ -937,15 +976,21 @@ def get_jobs():
         )
         result.append(row)
 
-    return jsonify({
+    body = {
         'jobs': result,
         'pagination': {
             'page': page,
             'limit': limit,
             'total': total,
             'pages': (total + limit - 1) // limit
+        },
+    }
+    if visa_filter_blocked:
+        body['pro_gate'] = {
+            'visa_filter_blocked': True,
+            'message': 'Visa sponsorship filter requires OpenJobs Pro',
         }
-    })
+    return jsonify(body)
 
 @app.route('/api/jobs/<int:job_id>', methods=['GET'])
 def get_job(job_id):
@@ -1690,6 +1735,13 @@ def create_search_alert():
     visa = (data.get('visa_sponsorship') or '').strip().lower() or None
     if visa and visa not in ('yes',):
         visa = None
+    if visa == 'yes':
+        viewer = _optional_request_user_row()
+        if not user_has_pro(viewer):
+            return jsonify({
+                'error': 'pro_required',
+                'message': 'Visa sponsorship alerts require OpenJobs Pro',
+            }), 403
 
     user_id = None
     auth = request.headers.get('Authorization', '')
@@ -1826,6 +1878,143 @@ def admin_bulk_jobs():
         created += 1
     db.commit()
     return jsonify({'success': True, 'created': created})
+
+
+# ============ PRO (trial + subscription) ============
+
+@app.route('/api/pro/config', methods=['GET'])
+def pro_config():
+    return jsonify(pro_public_config())
+
+
+@app.route('/api/pro/trial/start', methods=['POST'])
+@require_auth
+def pro_trial_start():
+    if request.user_role not in ('user',):
+        return jsonify({'error': 'Pro trial is for job seekers only'}), 403
+    db = get_db()
+    payload, err = start_pro_trial(db, request.user_id)
+    if err:
+        return jsonify({'error': err, **payload}), 400
+    return jsonify({'success': True, **payload})
+
+
+@app.route('/api/pro/checkout', methods=['POST'])
+@require_auth
+def pro_checkout():
+    if request.user_role not in ('user',):
+        return jsonify({'error': 'Pro subscription is for job seekers only'}), 403
+    if not stripe_pro_configured():
+        return jsonify({
+            'error': 'payments_unavailable',
+            'message': 'Payments coming soon',
+            'payments_mode': payments_mode(),
+        }), 503
+    import requests
+    db = get_db()
+    user = db.execute("SELECT * FROM users WHERE id = ?", (request.user_id,)).fetchone()
+    if not user:
+        return jsonify({'error': 'User not found'}), 404
+    price_id = os.environ['STRIPE_PRICE_ID_PRO_MONTHLY']
+    customer_id = user['stripe_customer_id']
+    if not customer_id:
+        cr = requests.post(
+            'https://api.stripe.com/v1/customers',
+            auth=(os.environ['STRIPE_SECRET_KEY'], ''),
+            data={
+                'email': user['email'],
+                'name': user['name'] or user['email'],
+                'metadata[openjobs_user_id]': str(user['id']),
+            },
+            timeout=15,
+        )
+        if not cr.ok:
+            return jsonify({'error': 'Stripe customer error', 'detail': cr.text}), 502
+        customer_id = cr.json()['id']
+        db.execute("UPDATE users SET stripe_customer_id = ? WHERE id = ?", (customer_id, user['id']))
+        db.commit()
+    success_url = f"{WEB_APP_URL}/pro?checkout=success"
+    cancel_url = f"{WEB_APP_URL}/pro?checkout=canceled"
+    session_data = {
+        'mode': 'subscription',
+        'customer': customer_id,
+        'client_reference_id': str(user['id']),
+        'success_url': success_url,
+        'cancel_url': cancel_url,
+        'metadata[openjobs_user_id]': str(user['id']),
+        'line_items[0][price]': price_id,
+        'line_items[0][quantity]': '1',
+        'subscription_data[metadata][openjobs_user_id]': str(user['id']),
+    }
+    resp = requests.post(
+        'https://api.stripe.com/v1/checkout/sessions',
+        auth=(os.environ['STRIPE_SECRET_KEY'], ''),
+        data=session_data,
+        timeout=15,
+    )
+    if not resp.ok:
+        return jsonify({'error': 'Stripe checkout error', 'detail': resp.text}), 502
+    session = resp.json()
+    return jsonify({'success': True, 'checkout_url': session.get('url'), 'session_id': session.get('id')})
+
+
+@app.route('/api/pro/portal', methods=['POST'])
+@require_auth
+def pro_portal():
+    if not os.environ.get('STRIPE_SECRET_KEY'):
+        return jsonify({'error': 'payments_unavailable', 'message': 'Payments coming soon'}), 503
+    db = get_db()
+    user = db.execute("SELECT stripe_customer_id FROM users WHERE id = ?", (request.user_id,)).fetchone()
+    if not user or not user['stripe_customer_id']:
+        return jsonify({'error': 'No billing account yet'}), 400
+    import requests
+    resp = requests.post(
+        'https://api.stripe.com/v1/billing_portal/sessions',
+        auth=(os.environ['STRIPE_SECRET_KEY'], ''),
+        data={
+            'customer': user['stripe_customer_id'],
+            'return_url': f"{WEB_APP_URL}/account",
+        },
+        timeout=15,
+    )
+    if not resp.ok:
+        return jsonify({'error': 'Stripe portal error', 'detail': resp.text}), 502
+    return jsonify({'success': True, 'portal_url': resp.json().get('url')})
+
+
+@app.route('/api/pro/webhook', methods=['POST'])
+def pro_stripe_webhook():
+    secret = os.environ.get('STRIPE_WEBHOOK_SECRET', '')
+    payload = request.get_data()
+    sig = request.headers.get('Stripe-Signature', '')
+    verified = verify_stripe_signature(payload, sig, secret)
+    if not verified.get('ok'):
+        return jsonify({'error': verified.get('error', 'Invalid signature')}), 400
+    try:
+        event = json.loads(payload.decode('utf-8'))
+    except json.JSONDecodeError:
+        return jsonify({'error': 'Invalid JSON'}), 400
+    db = get_db()
+    result = handle_stripe_event(db, event)
+    return jsonify({'received': True, **result})
+
+
+@app.route('/api/admin/users', methods=['GET'])
+@require_auth
+@require_role('admin')
+def admin_users():
+    db = get_db()
+    rows = db.execute(
+        """SELECT id, name, email, role, created_at, pro_status, pro_trial_started_at,
+                  pro_trial_ends_at, pro_current_period_end, stripe_customer_id
+           FROM users ORDER BY created_at DESC LIMIT 500"""
+    ).fetchall()
+    users = []
+    for r in rows:
+        d = dict(r)
+        d['pro_access'] = user_has_pro(d)
+        users.append(d)
+    return jsonify({'users': users})
 
 
 # ============ ADMIN ============

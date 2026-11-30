@@ -13,22 +13,24 @@ import { ClockIcon, MapPinIcon, UsersIcon } from "./icons";
 import SaveButton from "./SaveButton";
 import { isJobFeatured } from "@/lib/job-featured";
 import { externalApplyUrl } from "@/lib/apply-url";
+import VisaProBadges from "@/components/VisaProBadges";
 
 export default function JobCard({
   job,
   canSave,
   saved,
+  proAccess,
 }: {
   job: Job;
   canSave: boolean;
   saved: boolean;
+  proAccess: boolean;
 }) {
   const salary = formatSalary(job);
   const skills = skillList(job).slice(0, 6);
   const workType = workTypeLabel(job.work_type);
   const arrangement = arrangementLabel(job.work_arrangement);
   const featured = isJobFeatured(job);
-  const visa = (job.visa_sponsorship ?? "unknown").toLowerCase();
   const extApply = externalApplyUrl(job);
 
   return (
@@ -74,9 +76,7 @@ export default function JobCard({
             {featured ? (
               <span className="badge badge-featured">★ Featured</span>
             ) : null}
-            {visa === "yes" ? (
-              <span className="badge badge-visa">Visa sponsorship</span>
-            ) : null}
+            <VisaProBadges job={job} proAccess={proAccess} compact />
             {arrangement && (
               <span className={`badge ${arrangementBadgeClass(job.work_arrangement)}`}>
                 {arrangement}

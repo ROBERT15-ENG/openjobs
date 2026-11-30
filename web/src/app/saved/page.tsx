@@ -4,13 +4,14 @@ import { redirect } from "next/navigation";
 import JobCard from "@/components/JobCard";
 import { getSavedJobs } from "@/lib/api";
 import { getSessionUser } from "@/lib/session";
+import { buildProContext } from "@/lib/pro";
 
 export const metadata: Metadata = { title: "Saved jobs" };
 
 export default async function SavedPage() {
   const user = await getSessionUser();
   if (!user) redirect("/login");
-
+  const pro = await buildProContext(user);
   const jobs = await getSavedJobs(user.id);
 
   return (
@@ -36,7 +37,13 @@ export default async function SavedPage() {
       ) : (
         <ul className="jobs-list">
           {jobs.map((job) => (
-            <JobCard key={job.id} job={job} canSave saved />
+            <JobCard
+              key={job.id}
+              job={job}
+              canSave
+              saved
+              proAccess={pro.pro_access}
+            />
           ))}
         </ul>
       )}

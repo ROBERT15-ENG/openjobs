@@ -22,6 +22,8 @@ export type Job = {
   featured_until?: string | null;
   featured_active?: boolean;
   visa_sponsorship?: string | null;
+  sponsorship_likelihood?: number | null;
+  onshore_only?: number | boolean | null;
   apply_url?: string | null;
   application_count: number;
   company_rating: number;
@@ -55,6 +57,10 @@ export type SessionUser = {
   county?: string | null;
   timezone?: string | null;
   created_at?: string;
+  pro_access?: boolean;
+  pro_days_left?: number | null;
+  pro_status?: string;
+  pro_trial_used?: boolean;
 };
 
 /* ── Employer side ── */
