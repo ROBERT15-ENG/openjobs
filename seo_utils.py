@@ -63,51 +63,103 @@ def job_canonical_url(job_id: int, title: str) -> str:
 # 3. STRUCTURED DATA HELPERS (JSON-LD for Google)
 # ─────────────────────────────────────────────────────────────────────────────
 
-def job_listing_jsonld(job: dict, canonical: str) -> str:
-    """
-    Return a <script type="application/ld+json"> string for a single JobPosting.
-    Include in <head> of job.html template.
-    """
-    import json
+_EMPLOYMENT_MAP = {
+    "full_time": "FULL_TIME",
+    "part_time": "PART_TIME",
+    "contract": "CONTRACTOR",
+    "internship": "INTERN",
+    "temporary": "TEMPORARY",
+}
+
+
+def _parse_job_location_for_schema(location: str | None) -> dict:
+    """City/region/country only — never a street address (Google for Jobs)."""
+    import os
+    import sys
+
+    _api_dir = os.path.join(os.path.dirname(__file__), "api")
+    if _api_dir not in sys.path:
+        sys.path.insert(0, _api_dir)
+    from job_utils import public_job_location
+
+    raw = public_job_location(location) or ""
+    parts = [p.strip() for p in raw.split(",") if p.strip()]
+    addr = {"@type": "PostalAddress", "addressCountry": "AU"}
+    if "kenya" in raw.lower() or "nairobi" in raw.lower():
+        addr["addressCountry"] = "KE"
+    if len(parts) >= 1:
+        addr["addressLocality"] = parts[0]
+    if len(parts) >= 2:
+        addr["addressRegion"] = parts[1]
+    if len(parts) >= 3 and parts[-1].lower() not in ("au", "australia", "ke", "kenya"):
+        addr["addressCountry"] = (
+            parts[-1][:2].upper() if len(parts[-1]) == 2 else addr["addressCountry"]
+        )
+    return {"@type": "Place", "address": addr}
+
+
+def job_posting_schema_dict(job: dict, canonical: str) -> dict:
+    """Plain dict for JobPosting JSON-LD (schema.org)."""
+    wt = (job.get("work_type") or job.get("job_type") or "full_time").lower()
+    employment = _EMPLOYMENT_MAP.get(wt, "FULL_TIME")
+    arrangement = (job.get("work_arrangement") or "").lower()
+
     schema = {
         "@context": "https://schema.org",
         "@type": "JobPosting",
         "title": job.get("title", ""),
         "identifier": {
             "@type": "PropertyValue",
-            "name": job.get("company", ""),
-            "value": str(job.get("id", ""))
+            "name": "OpenJobs",
+            "value": str(job.get("id", "")),
         },
-        "datePosted": job.get("created_at", "")[:10],
-        "validThrough": job.get("expires_at", "")[:10] if job.get("expires_at") else None,
-        "employmentType": job.get("job_type", "FULL_TIME").upper(),
+        "datePosted": (job.get("created_at") or "")[:10],
+        "validThrough": (job.get("expires_at") or "")[:10] or None,
+        "employmentType": employment,
         "hiringOrganization": {
             "@type": "Organization",
             "name": job.get("company", ""),
-            "logo": job.get("company_logo", "")
         },
-        "jobLocation": {
-            "@type": "Place",
-            "address": {
-                "@type": "PostalAddress",
-                "addressLocality": job.get("location", "")
-            }
-        },
-        "description": job.get("description", "")[:5000],
-        "baseSalary": {
-            "@type": "MonetaryAmount",
-            "currency": job.get("salary_currency", "AUD"),
-            "value": {
-                "@type": "QuantitativeValue",
-                "minValue": job.get("salary_min", 0),
-                "maxValue": job.get("salary_max", 0),
-                "unitText": "YEAR"
-            }
-        } if job.get("salary_min") else None,
+        "description": (job.get("description") or "")[:5000],
         "url": canonical,
+        "directApply": not bool((job.get("apply_url") or "").strip()),
     }
-    # Remove None values before dumping
-    schema = {k: v for k, v in schema.items() if v is not None}
+
+    if arrangement == "remote":
+        schema["jobLocationType"] = "TELECOMMUTE"
+        schema["applicantLocationRequirements"] = {
+            "@type": "Country",
+            "name": "Australia",
+        }
+        if job.get("location"):
+            schema["jobLocation"] = _parse_job_location_for_schema(job.get("location"))
+    else:
+        schema["jobLocation"] = _parse_job_location_for_schema(job.get("location"))
+
+    smin, smax = job.get("salary_min"), job.get("salary_max")
+    if smin or smax:
+        value = {"@type": "QuantitativeValue", "unitText": "YEAR"}
+        if smin:
+            value["minValue"] = smin
+        if smax:
+            value["maxValue"] = smax
+        schema["baseSalary"] = {
+            "@type": "MonetaryAmount",
+            "currency": job.get("salary_currency") or "AUD",
+            "value": value,
+        }
+
+    return {k: v for k, v in schema.items() if v is not None}
+
+
+def job_listing_jsonld(job: dict, canonical: str) -> str:
+    """
+    Return a <script type="application/ld+json"> string for a single JobPosting.
+    Include in <head> of job.html template.
+    """
+    import json
+
+    schema = job_posting_schema_dict(job, canonical)
     return f'<script type="application/ld+json">{json.dumps(schema, ensure_ascii=False)}</script>'
 
 
