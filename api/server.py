@@ -26,6 +26,11 @@ from sitemap_generator import get_sitemap_index, get_sitemap_static, get_sitemap
 import seo_middleware as sem
 
 from email_notifier import send_email, send_welcome_email, send_application_confirm
+from job_utils import (
+    apply_url_from_description,
+    public_job_row,
+    validate_apply_url,
+)
 
 # ── JWT Configuration ───────────────────────────────────────────────────────
 JWT_SECRET = os.environ.get('JWT_SECRET') or os.environ.get('SECRET_KEY')
@@ -75,6 +80,24 @@ def get_db():
         g.db = sqlite3.connect(DB_PATH)
         g.db.row_factory = sqlite3.Row
     return g.db
+
+
+def _ensure_job_columns():
+    """Idempotent migrations for columns used by public job APIs."""
+    con = sqlite3.connect(DB_PATH)
+    try:
+        info = con.execute("PRAGMA table_info(jobs)").fetchall()
+        names = {row[1] for row in info}
+        if "apply_url" not in names:
+            con.execute("ALTER TABLE jobs ADD COLUMN apply_url TEXT")
+            con.commit()
+    except sqlite3.OperationalError as e:
+        print(f"[db] jobs column migration skipped: {e}")
+    finally:
+        con.close()
+
+
+_ensure_job_columns()
 
 @app.teardown_appcontext
 def close_db(e=None):
@@ -893,9 +916,23 @@ def require_auth(f):
 
 secrets = __import__('secrets')
 
-@app.route('/api/auth/google', methods=['POST'])
-@limiter.limit('10 per minute')
 
+def _fmt_salary(smin, smax, currency='AUD'):
+    if not smin and not smax:
+        return ''
+    def f(n):
+        if not n:
+            return ''
+        n = int(n)
+        return currency + ' ' + str(round(n / 1000)) + 'k'
+    if smin and smax and smin != smax:
+        return f(smin) + ' - ' + f(smax)
+    if smin:
+        return 'From ' + f(smin)
+    return 'Up to ' + f(smax)
+
+
+@app.route('/api/jobs', methods=['GET'])
 def get_jobs():
     db = get_db()
     
@@ -969,7 +1006,8 @@ def get_jobs():
     # Get jobs
     cols = ["id","title","company","location","salary","salary_min","salary_max","salary_currency",
                "description","category","work_type","work_arrangement","skills","created_at",
-               "is_active","expires_at","view_count","is_featured","application_count","company_rating"]
+               "is_active","expires_at","view_count","is_featured","application_count","company_rating",
+               "apply_url"]
     jobs = db.execute(
         f"SELECT {','.join(cols)} FROM jobs WHERE {where_clause} ORDER BY is_featured DESC, created_at DESC LIMIT ? OFFSET ?",
         params + [limit, offset]
@@ -980,7 +1018,7 @@ def get_jobs():
         row = dict(j)
         row['views'] = row.pop('view_count', 0)
         row['salary'] = _fmt_salary(row.get('salary_min'), row.get('salary_max'), row.get('salary_currency', 'AUD'))
-        result.append(row)
+        result.append(public_job_row(row))
 
     return jsonify({
         'jobs': result,
@@ -1001,7 +1039,7 @@ def get_job(job_id):
     job = dict(job)
     if job.get('salary_min') or job.get('salary_max'):
         job['salary'] = _fmt_salary(job.get('salary_min'), job.get('salary_max'), job.get('salary_currency', 'AUD'))
-    return jsonify(job)
+    return jsonify(public_job_row(job))
 
 @app.route('/api/jobs', methods=['POST'])
 @require_auth
@@ -1020,12 +1058,18 @@ def create_job():
     expires_at = data.get('expires_at') or (datetime.datetime.now() + datetime.timedelta(days=30)).isoformat()
     
     employer_id = getattr(request, 'employer_id', None)
+    try:
+        apply_url = validate_apply_url(data.get('apply_url'))
+        if not apply_url:
+            apply_url = apply_url_from_description(data.get('description'))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     db.execute("""INSERT INTO jobs (
         title, company, location, description, salary, category, is_active, created_at,
         work_type, work_arrangement, salary_min, salary_max, salary_currency,
         search_summary, selling_points, video_url, expires_at, skills, employer_id,
-        company_rating, is_featured
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        company_rating, is_featured, apply_url
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data.get('title'),
             data.get('company'),
@@ -1047,7 +1091,8 @@ def create_job():
             data.get('skills', ''),
             employer_id,
             float(data.get('company_rating', 0) or 0),
-            1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0
+            1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0,
+            apply_url,
         )
     )
     db.commit()
@@ -1097,8 +1142,13 @@ def update_job(job_id):
         return jsonify({'error': 'No update fields provided'}), 400
     ALLOWED = ['title', 'description', 'location', 'salary', 'salary_min', 'salary_max',
                'salary_currency', 'category', 'work_type', 'work_arrangement',
-               'is_active', 'expires_at', 'skills', 'selling_points', 'video_url']
+               'is_active', 'expires_at', 'skills', 'selling_points', 'video_url', 'apply_url']
     updates = {k: v for k, v in data.items() if k in ALLOWED}
+    if 'apply_url' in updates:
+        try:
+            updates['apply_url'] = validate_apply_url(updates['apply_url'])
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
     if not updates:
         return jsonify({'error': 'No valid fields to update'}), 400
     set_clause = ', '.join(f'{k} = ?' for k in updates)
@@ -1245,11 +1295,21 @@ def quick_apply(job_id):
     db = get_db()
     user = db.execute("SELECT name, email, resume_text, kyc_status, cv_link FROM users WHERE id = ?",
                       (request.user_id,)).fetchone()
-    job = db.execute("SELECT title, company FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    job = db.execute(
+        "SELECT title, company, apply_url FROM jobs WHERE id = ? AND is_active = 1",
+        (job_id,),
+    ).fetchone()
 
     if not user or not job:
         db.close()
         return jsonify({'error': 'Not found'}), 404
+
+    if (job['apply_url'] or '').strip():
+        db.close()
+        return jsonify({
+            'error': 'This job is applied on the employer website',
+            'apply_url': job['apply_url'].strip(),
+        }), 400
 
     # Gate: no duplicate applications
     existing = db.execute("SELECT id FROM applications WHERE job_id = ? AND user_id = ?",
