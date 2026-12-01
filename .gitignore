@@ -59,5 +59,8 @@ memory/
 *.bak
 *.tmp
 
+# Scraper dry-run batches
+scraper_output/
+
 # Byte-compiled
 *.pyc
