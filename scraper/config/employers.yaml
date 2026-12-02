@@ -1,0 +1,195 @@
+# Employer careers pages only — no job boards or aggregators.
+# adapter: workday | json_ld_html | generic_html | smartrecruiters
+# tos_allows_automation: true | blocked | high_risk — skipped unless permission: written
+# industry: used for per-industry cap (max 20 jobs per run)
+
+defaults:
+  tos_allows_automation: true
+
+employers:
+  - id: baptistcare
+    name: BaptistCare
+    company: BaptistCare
+    careers_url: https://careers.baptistcare.org.au
+    adapter: json_ld_html
+    industry: Aged Care
+    enabled: true
+
+  - id: bupa
+    name: Bupa Australia
+    company: Bupa
+    careers_url: https://careers.bupa.com.au
+    adapter: json_ld_html
+    industry: Healthcare/Nursing
+    enabled: true
+
+  - id: calvary
+    name: Calvary
+    company: Calvary
+    careers_url: https://careers.calvarycare.org.au
+    adapter: json_ld_html
+    industry: Healthcare/Nursing
+    enabled: true
+
+  - id: estia
+    name: Estia Health
+    company: Estia Health
+    careers_url: https://estiahealth.wd105.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: estiahealth
+    workday_site: Estia_Health_Careers
+    industry: Aged Care
+    enabled: true
+    tos_allows_automation: high_risk
+
+  - id: flinders
+    name: Flinders University
+    company: Flinders University
+    careers_url: https://flinders.wd3.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: flinders
+    workday_site: Flinders_University_Jobs
+    industry: Education/Academic
+    enabled: true
+
+  - id: jbs
+    name: JBS Australia
+    company: JBS
+    careers_url: https://careers.jbssa.com.au
+    adapter: json_ld_html
+    industry: Manufacturing/Meat processing
+    enabled: true
+
+  - id: macquarie
+    name: Macquarie University
+    company: Macquarie University
+    careers_url: https://mq.wd3.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: mq
+    workday_site: external
+    industry: Education/Academic
+    enabled: true
+
+  - id: mater
+    name: Mater
+    company: Mater
+    careers_url: https://careers.mater.org.au
+    adapter: json_ld_html
+    industry: Healthcare/Nursing
+    enabled: true
+
+  - id: murdoch
+    name: Murdoch University
+    company: Murdoch University
+    careers_url: https://murdoch.wd3.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: murdoch
+    workday_site: Murdoch_Careers
+    industry: Education/Academic
+    enabled: true
+
+  - id: northern_star
+    name: Northern Star Resources
+    company: Northern Star
+    careers_url: https://careers.nsrltd.com
+    adapter: json_ld_html
+    industry: Mining
+    enabled: true
+
+  - id: sjog
+    name: St John of God Health Care
+    company: St John of God
+    careers_url: https://sjog.wd105.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: sjog
+    workday_site: SJOG_Careers
+    industry: Healthcare/Nursing
+    enabled: true
+
+  - id: svha
+    name: St Vincent's Health Australia
+    company: St Vincent's Health Australia
+    careers_url: https://svha.wd3.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: svha
+    workday_site: SVHA_Careers
+    industry: Healthcare/Nursing
+    enabled: true
+
+  - id: unimelb
+    name: University of Melbourne
+    company: University of Melbourne
+    careers_url: https://unimelb.wd105.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: unimelb
+    workday_site: UoM_External_Career
+    industry: Education/Academic
+    enabled: true
+    tos_allows_automation: blocked
+
+  - id: uq
+    name: University of Queensland
+    company: University of Queensland
+    careers_url: https://uq.wd3.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: uq
+    workday_site: UQ_External_Career_Site
+    industry: Education/Academic
+    enabled: true
+
+  - id: usyd
+    name: University of Sydney
+    company: University of Sydney
+    careers_url: https://usyd.wd105.myworkdayjobs.com
+    adapter: workday
+    workday_tenant: usyd
+    workday_site: USYD_EXTERNAL_CAREER_SITE
+    industry: Education/Academic
+    enabled: true
+
+  - id: ramsay
+    name: Ramsay Health Care
+    company: Ramsay Health Care
+    careers_url: https://careers.ramsayhealth.com.au
+    adapter: json_ld_html
+    industry: Healthcare/Nursing
+    enabled: false
+    tos_allows_automation: blocked
+
+  - id: western_sydney
+    name: Western Sydney University
+    company: Western Sydney University
+    careers_url: https://careers.westernsydney.edu.au
+    adapter: json_ld_html
+    industry: Education/Academic
+    enabled: true
+
+# Room for future verticals (set enabled: false until verified):
+future_employers:
+  - id: example_mining
+    name: Example Mining Co
+    company: Example Mining
+    careers_url: https://example.com/careers
+    adapter: workday
+    industry: Mining
+    enabled: false
+  - id: example_trades
+    industry: Trades
+    enabled: false
+  - id: example_it
+    industry: Technology
+    enabled: false
+  - id: example_hospitality
+    industry: Hospitality
+    enabled: false
+  - id: example_kenya
+    notes: Kenyan employers — add careers_url and adapter when ready
+    industry: General
+    enabled: false
+  - id: example_smartrecruiters
+    notes: Set smartrecruiters_company_id from the public API path
+    adapter: smartrecruiters
+    smartrecruiters_company_id: ExampleCompany
+    careers_url: https://careers.example.com
+    industry: Technology
+    enabled: false
