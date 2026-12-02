@@ -39,6 +39,11 @@ MIN_DAYS_UNTIL_CLOSE = 3
 IMPORT_EMPLOYER_COMPANY = "OpenJobs Imports"
 IMPORT_EMPLOYER_EMAIL = "imports@openjobs.com.au"
 
+AFFILIATION_DISCLAIMER = (
+    "Openjobs is not affiliated with, or endorsed by, the employer. "
+    "We did not write this ad. Apply on the employer's site and confirm all details there."
+)
+
 DISCLAIMER = (
     "Disclaimer: Openjobs did not write this job ad and is not the employer. "
     "The sponsorship likelihood is our estimate based only on the wording of the employer's ad. "
