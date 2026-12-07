@@ -24,6 +24,10 @@ from seo_utils import job_listing_jsonld, breadcrumbs_jsonld, canonical_url, NOI
 from robots_txt import get_robots_txt
 from sitemap_generator import get_sitemap_index, get_sitemap_static, get_sitemap_jobs
 import seo_middleware as sem
+import anti_scrape as asc
+import logging
+
+logging.basicConfig(level=logging.INFO)
 
 from email_notifier import send_email, send_welcome_email, send_application_confirm
 
@@ -35,14 +39,38 @@ if not JWT_SECRET:
     JWT_SECRET = 'dev_secret_do_not_use_in_production'
 
 ALLOWED_ORIGINS = os.environ.get('ALLOWED_ORIGINS', 'http://localhost:5700').split(',')
+APP_URL = os.environ.get('APP_URL', 'http://localhost:5700')
 
-# ── Rate Limiter (Redis when available, memory fallback) ──────────────────
+# ── Rate Limiter (Redis / SQLite / memory) ──────────────────────────────────
 REDIS_URL = os.environ.get('REDIS_URL')
-limiter_storage = REDIS_URL or "memory://"
+_rate_db = os.environ.get('SCRAPE_RATE_LIMIT_DB', '')
+if REDIS_URL:
+    limiter_storage = REDIS_URL
+elif _rate_db:
+    limiter_storage = f"sqlite:///{_rate_db}"
+else:
+    limiter_storage = "memory://"
+
+def _client_ip_key():
+    return asc.get_client_ip(
+        request.headers.get('X-Forwarded-For'),
+        get_remote_address(),
+    )
+
+RATE_LIMIT_DEFAULT = os.environ.get(
+    'RATE_LIMIT_DEFAULT',
+    '500 per day;100 per hour;20 per minute',
+).replace(',', ';').split(';')
+RATE_LIMIT_PAGES = os.environ.get('RATE_LIMIT_PAGES', '60 per minute')
+RATE_LIMIT_API_JOBS = os.environ.get('RATE_LIMIT_API_JOBS', '30 per minute')
+RATE_LIMIT_API_SEARCH = os.environ.get('RATE_LIMIT_API_SEARCH', '15 per minute')
+API_JOBS_MAX_LIMIT = int(os.environ.get('API_JOBS_MAX_LIMIT', '25'))
+API_JOBS_MAX_PAGE = int(os.environ.get('API_JOBS_MAX_PAGE', '20'))
+
 limiter = Limiter(
-    app=None,  # will call limiter.init_app after app creation
-    key_func=get_remote_address,
-    default_limits=["500 per day", "100 per hour", "20 per minute"],
+    app=None,
+    key_func=_client_ip_key,
+    default_limits=[x.strip() for x in RATE_LIMIT_DEFAULT if x.strip()],
     storage_uri=limiter_storage,
 )
 
@@ -63,9 +91,71 @@ except ImportError:
     pass
 
 limiter.init_app(app)
+
+@limiter.request_filter
+def _limiter_skip_internal():
+    if request.endpoint == 'health_check':
+        return True
+    ip = asc.get_client_ip(request.headers.get('X-Forwarded-For'), request.remote_addr or '')
+    return asc.is_internal_request(ip, request.headers.get('User-Agent', ''))
+
 app.secret_key = os.environ.get('SECRET_KEY', 'dev_secret_key_change_in_production')
 
-APP_URL = os.environ.get('APP_URL', 'http://localhost:5700')
+asc.ensure_blocklist_schema()
+
+
+def _same_site_proxy_ok() -> bool:
+    """True when browser same-origin or authenticated import session may use /api/proxy."""
+    origin = (request.headers.get('Origin') or '').rstrip('/')
+    referer = request.headers.get('Referer', '')
+    allowed = {APP_URL.rstrip('/'), *(o.strip().rstrip('/') for o in ALLOWED_ORIGINS)}
+    if origin and origin in allowed:
+        return True
+    if referer and any(referer.startswith(f"{a}/") or referer == a for a in allowed if a):
+        return True
+    auth = request.headers.get('Authorization', '')
+    if auth.startswith('Bearer '):
+        return _decode_token(auth.split(' ', 1)[1]) is not None
+    return False
+
+
+@app.before_request
+def _anti_scrape_guard():
+    if request.method == 'OPTIONS':
+        return None
+    ip = asc.get_client_ip(request.headers.get('X-Forwarded-For'), request.remote_addr or '')
+    ua = request.headers.get('User-Agent', '')
+
+    if asc.is_internal_request(ip, ua):
+        return None
+
+    banned, ban_reason = asc.is_ip_banned(ip)
+    if banned:
+        asc.log_blocked(ip, ua, f"ip_ban:{ban_reason}")
+        return jsonify({'error': 'Forbidden'}), 403
+
+    hp = asc.honeypot_path()
+    if request.path == hp or request.path.rstrip('/') == hp.rstrip('/'):
+        asc.ban_ip(ip, 'honeypot')
+        asc.log_blocked(ip, ua, 'honeypot')
+        return jsonify({'error': 'Forbidden'}), 403
+
+    if request.path.startswith('/api/proxy') and not _same_site_proxy_ok():
+        asc.log_blocked(ip, ua, 'proxy_same_origin')
+        return jsonify({'error': 'Forbidden'}), 403
+
+    decision, reason = asc.classify_user_agent(ua, ip)
+    if decision == 'block':
+        asc.log_blocked(ip, ua, reason)
+        return jsonify({'error': 'Forbidden'}), 403
+    return None
+
+
+@app.after_request
+def _anti_scrape_headers(response):
+    response.headers.setdefault('tdm-reservation', asc.TDM_RESERVATION_VALUE)
+    return response
+
 OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://localhost:11434')
 
 DB_PATH = os.environ.get('DATABASE_URL', os.path.join(os.path.dirname(__file__), '..', 'jobs.db'))
@@ -893,16 +983,19 @@ def require_auth(f):
 
 secrets = __import__('secrets')
 
-@app.route('/api/auth/google', methods=['POST'])
-@limiter.limit('10 per minute')
-
+@app.route('/api/jobs', methods=['GET'])
+@limiter.limit(lambda: RATE_LIMIT_API_JOBS)
 def get_jobs():
     db = get_db()
     
-    # Pagination
+    # Pagination — no bulk export
     page = request.args.get('page', 1, type=int)
-    limit = request.args.get('limit', 50, type=int)
-    limit = min(limit, 100)  # Cap at 100
+    if page < 1:
+        page = 1
+    if page > API_JOBS_MAX_PAGE:
+        return jsonify({'error': 'Page depth exceeded', 'max_page': API_JOBS_MAX_PAGE}), 400
+    limit = request.args.get('limit', API_JOBS_MAX_LIMIT, type=int)
+    limit = min(max(limit, 1), API_JOBS_MAX_LIMIT)
     offset = (page - 1) * limit
     
     # Filters
@@ -993,6 +1086,7 @@ def get_jobs():
     })
 
 @app.route('/api/jobs/<int:job_id>', methods=['GET'])
+@limiter.limit(lambda: RATE_LIMIT_API_JOBS)
 def get_job(job_id):
     db = get_db()
     job = db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
@@ -1654,6 +1748,9 @@ def admin_stats():
         'by_work_type': [dict(r) for r in by_work_type],
         'recent_applications': [dict(r) for r in recent_apps],
         'recent_signups': [dict(r) for r in recent_signups],
+        'scrape_blocks': {
+            'active_ip_bans': asc.active_ban_count(),
+        },
     })
 
 
@@ -1667,12 +1764,21 @@ def ai_page():
 
 
 @app.route('/')
+@limiter.limit(lambda: RATE_LIMIT_PAGES)
 def index():
     return open(os.path.join(TEMPLATES_DIR, 'index.html')).read() if os.path.exists(os.path.join(TEMPLATES_DIR, 'index.html')) else jsonify({'msg':'OpenJobs API','endpoints':['/api/jobs','/api/companies','/api/ai/ollama/status']})
 
 @app.route('/robots.txt')
 def robots():
     return get_robots_txt()
+
+
+@app.route('/ai.txt')
+def ai_txt():
+    from flask import make_response
+    r = make_response(asc.AI_TXT_BODY)
+    r.content_type = 'text/plain; charset=utf-8'
+    return r
 
 @app.route('/sitemap-index.xml')
 def sitemap_index():
@@ -1688,6 +1794,7 @@ def sitemap_jobs():
 
 @app.route('/job.html')
 @app.route('/job')
+@limiter.limit(lambda: RATE_LIMIT_PAGES)
 def job_page():
     """Serve job detail page — reads file, injects dynamic SEO values, returns raw HTML."""
     from flask import make_response
@@ -1838,16 +1945,22 @@ def health_check():
     return jsonify({'status': 'healthy', 'timestamp': datetime.datetime.now().isoformat()})
 
 @app.route('/api/search', methods=['GET'])
-@limiter.limit("10 per minute")
+@limiter.limit(lambda: RATE_LIMIT_API_SEARCH)
 def search_all():
     """Search across jobs and companies"""
     query = request.args.get('q', '').lower()
     if len(query) < 2:
         return jsonify({'error': 'Query too short'}), 400
-    
+    page = max(1, min(request.args.get('page', 1, type=int), API_JOBS_MAX_PAGE))
+    limit = min(max(request.args.get('limit', 20, type=int), 1), API_JOBS_MAX_LIMIT)
+    offset = (page - 1) * limit
+
     db = get_db()
-    jobs = db.execute("SELECT id, title, company, location FROM jobs WHERE is_active = 1 AND (title LIKE ? OR description LIKE ?)", 
-                      (f'%{query}%', f'%{query}%')).fetchall()
+    jobs = db.execute(
+        "SELECT id, title, company, location FROM jobs WHERE is_active = 1 AND (title LIKE ? OR description LIKE ?) "
+        "ORDER BY created_at DESC LIMIT ? OFFSET ?",
+        (f'%{query}%', f'%{query}%', limit, offset),
+    ).fetchall()
     companies = db.execute("SELECT id, name, industry FROM companies WHERE name LIKE ? OR industry LIKE ?",
                             (f'%{query}%', f'%{query}%')).fetchall()
     db.close()
