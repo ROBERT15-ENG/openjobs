@@ -6,7 +6,7 @@ TEMPLATES_DIR = os.path.join(os.path.dirname(__file__), '..', 'templates')
 load_dotenv()
 import sqlite3, os, json, datetime, base64
 from functools import wraps
-from flask import Flask, request, jsonify, g
+from flask import Flask, request, jsonify, g, make_response
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -17,6 +17,12 @@ import re
 import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from semantic_matcher import rank_jobs_for_resume, keyword_score
+from sponsorship_stats import (
+    SPONSORSHIP_STATS_TTL_DEFAULT_SEC,
+    build_sponsorship_stats,
+    fetch_live_job_rows,
+    sponsorship_stats_cache_note,
+)
 
 # SEO infrastructure
 from seo_utils import make_job_slug, parse_job_slug, job_canonical_url, should_noindex
@@ -893,9 +899,8 @@ def require_auth(f):
 
 secrets = __import__('secrets')
 
-@app.route('/api/auth/google', methods=['POST'])
-@limiter.limit('10 per minute')
-
+@app.route('/api/jobs', methods=['GET'])
+@limiter.limit('60 per minute')
 def get_jobs():
     db = get_db()
     
@@ -1590,6 +1595,61 @@ def get_crm_pipeline():
     db = get_db()
     deals = db.execute("SELECT * FROM crm_pipeline ORDER BY created_at DESC").fetchall()
     return jsonify({'success': True, 'deals': [dict(d) for d in deals]})
+
+# ============ PUBLIC SPONSORSHIP STATS ============
+_SPONSORSHIP_STATS_CACHE = {"payload": None, "expires_at": 0.0}
+_SPONSORSHIP_STATS_TTL_SEC = int(
+    os.environ.get("SPONSORSHIP_STATS_TTL", str(SPONSORSHIP_STATS_TTL_DEFAULT_SEC))
+)
+
+
+def _attach_sponsorship_cache_metadata(payload: dict) -> dict:
+    payload.setdefault("methodology", {})
+    payload["methodology"]["cache_ttl_seconds"] = _SPONSORSHIP_STATS_TTL_SEC
+    payload["methodology"]["cache_refresh"] = sponsorship_stats_cache_note(
+        _SPONSORSHIP_STATS_TTL_SEC
+    )
+    return payload
+
+
+def _get_sponsorship_stats_payload():
+    import time
+
+    now = time.time()
+    cached = _SPONSORSHIP_STATS_CACHE.get("payload")
+    if cached and now < _SPONSORSHIP_STATS_CACHE["expires_at"]:
+        return cached
+
+    db = get_db()
+    jobs = fetch_live_job_rows(db)
+    payload = _attach_sponsorship_cache_metadata(build_sponsorship_stats(jobs))
+    _SPONSORSHIP_STATS_CACHE["payload"] = payload
+    _SPONSORSHIP_STATS_CACHE["expires_at"] = now + _SPONSORSHIP_STATS_TTL_SEC
+    return payload
+
+
+def _sponsorship_stats_cache_control(resp):
+    resp.headers["Cache-Control"] = f"public, max-age={_SPONSORSHIP_STATS_TTL_SEC}"
+    return resp
+
+
+@app.route("/api/stats/sponsorship", methods=["GET"])
+@limiter.limit("60 per minute")
+def sponsorship_stats_api():
+    """Public read-only live sponsorship statistics from active job listings."""
+    resp = make_response(jsonify(_get_sponsorship_stats_payload()))
+    return _sponsorship_stats_cache_control(resp)
+
+
+@app.route("/sponsorship-stats")
+def sponsorship_stats_page():
+    path = os.path.join(TEMPLATES_DIR, "sponsorship-stats.html")
+    if not os.path.exists(path):
+        return jsonify({"error": "Sponsorship stats page not found"}), 404
+    resp = make_response(open(path, encoding="utf-8").read())
+    resp.content_type = "text/html; charset=utf-8"
+    return _sponsorship_stats_cache_control(resp)
+
 
 # ============ ADMIN ============
 @app.route('/api/admin/stats', methods=['GET'])
