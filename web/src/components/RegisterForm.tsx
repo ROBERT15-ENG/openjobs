@@ -19,6 +19,8 @@ export default function RegisterForm() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
+  const [agreeTerms, setAgreeTerms] = useState(false);
+  const [marketing, setMarketing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -35,13 +37,24 @@ export default function RegisterForm() {
       setError("Passwords don’t match.");
       return;
     }
+    if (!agreeTerms) {
+      setError("Please accept the Terms of Service and Privacy Policy.");
+      return;
+    }
 
     setBusy(true);
     try {
       const res = await fetch("/api/session/register", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password, role: "user" }),
+        body: JSON.stringify({
+          name,
+          email,
+          password,
+          role: "user",
+          terms_accepted: true,
+          marketing_consent: marketing,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -113,6 +126,27 @@ export default function RegisterForm() {
           onChange={(e) => setConfirm(e.target.value)}
         />
       </div>
+
+      <label className="consent-row">
+        <input
+          type="checkbox"
+          checked={agreeTerms}
+          onChange={(e) => setAgreeTerms(e.target.checked)}
+          required
+        />
+        <span>
+          I agree to the <Link href="/terms">Terms</Link> and{" "}
+          <Link href="/privacy">Privacy Policy</Link> (Australia &amp; Kenya)
+        </span>
+      </label>
+      <label className="consent-row consent-optional">
+        <input
+          type="checkbox"
+          checked={marketing}
+          onChange={(e) => setMarketing(e.target.checked)}
+        />
+        <span>Send me occasional job tips and product updates (optional)</span>
+      </label>
 
       <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>
         {busy ? "Creating account…" : "Create account"}

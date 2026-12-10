@@ -18,6 +18,8 @@ export default function EmployerRegisterForm() {
   const [email, setEmail] = useState("");
   const [company, setCompany] = useState("");
   const [password, setPassword] = useState("");
+  const [agreeTerms, setAgreeTerms] = useState(false);
+  const [marketing, setMarketing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -29,12 +31,23 @@ export default function EmployerRegisterForm() {
       setError(pwProblem);
       return;
     }
+    if (!agreeTerms) {
+      setError("Please accept the Terms and Privacy Policy.");
+      return;
+    }
     setBusy(true);
     try {
       const res = await fetch("/api/session/register-employer", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password, company }),
+        body: JSON.stringify({
+          name,
+          email,
+          password,
+          company,
+          terms_accepted: true,
+          marketing_consent: marketing,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -113,6 +126,19 @@ export default function EmployerRegisterForm() {
           8+ characters with an uppercase letter, a lowercase letter, and a number.
         </p>
       </div>
+
+      <label className="consent-row">
+        <input
+          type="checkbox"
+          checked={agreeTerms}
+          onChange={(e) => setAgreeTerms(e.target.checked)}
+          required
+        />
+        <span>
+          I agree to the <Link href="/terms">Terms</Link> and{" "}
+          <Link href="/privacy">Privacy Policy</Link>
+        </span>
+      </label>
 
       <button type="submit" className="btn btn-primary btn-lg" disabled={busy}>
         {busy ? "Creating account…" : "Create employer account"}

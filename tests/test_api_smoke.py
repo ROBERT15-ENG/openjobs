@@ -21,10 +21,14 @@ class ApiSmokeTests(unittest.TestCase):
         os.environ.setdefault('SECRET_KEY', 'test-secret')
         os.environ.setdefault('FLASK_ENV', 'development')
 
+        from importlib import reload
+        import db
         import db_schema
         db_schema.init_db(cls._db)
+        reload(db)
 
         import server as server_mod
+        reload(server_mod)
         cls.app = server_mod.app
         cls.client = cls.app.test_client()
 
@@ -46,7 +50,13 @@ class ApiSmokeTests(unittest.TestCase):
     def test_register_and_login(self):
         reg = self.client.post(
             '/api/auth/register',
-            json={'name': 'Test User', 'email': 'test@example.com', 'password': 'Secret1a', 'role': 'user'},
+            json={
+                'name': 'Test User',
+                'email': 'test@example.com',
+                'password': 'Secret1a',
+                'role': 'user',
+                'terms_accepted': True,
+            },
         )
         self.assertEqual(reg.status_code, 201)
         login = self.client.post(
