@@ -12,6 +12,10 @@ export type Job = {
   work_type: string | null;
   work_arrangement: string | null;
   skills: string | null;
+  search_summary?: string | null;
+  posted_at?: string | null;
+  date_posted?: string | null;
+  company_logo?: string | null;
   created_at: string;
   is_active: number;
   expires_at: string | null;

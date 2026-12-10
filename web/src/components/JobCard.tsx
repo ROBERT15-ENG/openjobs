@@ -6,9 +6,10 @@ import {
   arrangementLabel,
   formatSalary,
   skillList,
-  timeAgo,
   workTypeLabel,
 } from "@/lib/format";
+import { formatPostedLabel, inferDatePosted } from "@/lib/job-dates";
+import { cleanJobTitle } from "@/lib/title";
 import { ClockIcon, MapPinIcon, UsersIcon } from "./icons";
 import SaveButton from "./SaveButton";
 
@@ -22,6 +23,8 @@ export default function JobCard({
   saved: boolean;
 }) {
   const salary = formatSalary(job);
+  const posted = formatPostedLabel(inferDatePosted(job));
+  const title = cleanJobTitle(job.title);
   const skills = skillList(job).slice(0, 6);
   const workType = workTypeLabel(job.work_type);
   const arrangement = arrangementLabel(job.work_arrangement);
@@ -37,7 +40,7 @@ export default function JobCard({
           <div className="job-top">
             <div>
               <h3 className="job-title">
-                <Link href={`/jobs/${job.id}`}>{job.title}</Link>
+                <Link href={`/jobs/${job.id}`}>{title}</Link>
               </h3>
               <p className="job-company">
                 {job.company}
@@ -90,7 +93,7 @@ export default function JobCard({
                 </span>
               )}
               <span className="job-meta-item">
-                <ClockIcon /> {timeAgo(job.created_at)}
+                <ClockIcon /> Posted {posted}
               </span>
               <span className="job-meta-item">
                 <UsersIcon />{" "}

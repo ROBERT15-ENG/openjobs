@@ -12,7 +12,10 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'api'))
 from db import connect, resolve_sqlite_path
 
-SITE_URL = os.environ.get('APP_URL', 'https://openjobs.com.au').rstrip('/')
+from seo_utils import get_site_url
+from job_visibility import active_job_where
+
+SITE_URL = get_site_url()
 DB_PATH = resolve_sqlite_path()
 
 # ── XML helpers ────────────────────────────────────────────────────────────────
@@ -68,16 +71,21 @@ def _make_slug(title, job_id):
 
 def generate_jobs_sitemap(limit=5000):
     try:
+        from datetime import datetime
+        now = datetime.now().isoformat()
+        where, params = active_job_where(now)
         con = connect(DB_PATH)
         con.row_factory = sqlite3.Row
-        rows = con.execute("""
+        rows = con.execute(
+            f"""
             SELECT id, title, company, location, created_at, is_featured
             FROM jobs
-            WHERE is_active = 1
-              AND (expires_at IS NULL OR expires_at > date('now'))
+            WHERE {where}
             ORDER BY created_at DESC
             LIMIT ?
-        """, (limit,)).fetchall()
+            """,
+            params + [limit],
+        ).fetchall()
         con.close()
     except Exception as e:
         print(f"[sitemap] DB error: {e}")
@@ -88,8 +96,7 @@ def generate_jobs_sitemap(limit=5000):
         '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
     ]
     for job in rows:
-        slug    = _make_slug(job['title'], job['id'])
-        loc     = f"{SITE_URL}/jobs/{slug}"
+        loc     = f"{SITE_URL}/jobs/{job['id']}"
         lm      = lastmod(job['created_at'] or '')
         pri     = '0.9' if job['is_featured'] else '0.7'
         lines.append('  <url>')
