@@ -4,6 +4,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Iterable
 
+from scraper.db_schema import jobs_table_columns
+
 
 def job_key(title: str, company: str, apply_url: str | None) -> tuple[str, str]:
     t = (title or "").strip().lower()
@@ -30,11 +32,18 @@ def load_existing_keys(db_path: str) -> set[tuple[str, str]]:
     try:
         con = sqlite3.connect(db_path)
         con.row_factory = sqlite3.Row
-        rows = con.execute(
-            "SELECT title, company, apply_url FROM jobs WHERE is_active = 1 OR is_active IS NULL"
-        ).fetchall()
+        cols = jobs_table_columns(con)
+        if "apply_url" in cols:
+            rows = con.execute(
+                "SELECT title, company, apply_url FROM jobs WHERE is_active = 1 OR is_active IS NULL"
+            ).fetchall()
+        else:
+            rows = con.execute(
+                "SELECT title, company FROM jobs WHERE is_active = 1 OR is_active IS NULL"
+            ).fetchall()
         for row in rows:
-            keys.add(job_key(row["title"], row["company"], row["apply_url"]))
+            apply_url = row["apply_url"] if "apply_url" in cols else None
+            keys.add(job_key(row["title"], row["company"], apply_url))
         con.close()
     except sqlite3.Error:
         pass

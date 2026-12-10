@@ -9,7 +9,10 @@ from scraper.closing_date import parse_closing_date
 from scraper.constants import USER_AGENT
 from scraper.denylist import is_denied, load_denylist
 from scraper.http_client import PoliteHttpClient
+from scraper.db_schema import jobs_table_columns
 from scraper.robots import RobotsCache
+
+_APPLY_LINE_PREFIX = "Apply on the employer site: "
 
 
 def reconcile_imported_jobs(
@@ -32,10 +35,19 @@ def reconcile_imported_jobs(
     if not table:
         con.close()
         return {"checked": 0, "deactivated": 0, "skipped_no_table": 1}
-    rows = con.execute(
-        """SELECT id, title, company, apply_url, description, expires_at, is_active, search_summary
-           FROM jobs WHERE is_active = 1 AND apply_url IS NOT NULL AND trim(apply_url) != ''"""
-    ).fetchall()
+
+    cols = jobs_table_columns(con)
+    has_apply_url = "apply_url" in cols
+    if has_apply_url:
+        rows = con.execute(
+            """SELECT id, title, company, apply_url, description, expires_at, is_active, search_summary
+               FROM jobs WHERE is_active = 1 AND apply_url IS NOT NULL AND trim(apply_url) != ''"""
+        ).fetchall()
+    else:
+        rows = con.execute(
+            """SELECT id, title, company, description, expires_at, is_active, search_summary
+               FROM jobs WHERE is_active = 1"""
+        ).fetchall()
 
     now = datetime.now(timezone.utc)
     for row in rows:
@@ -43,10 +55,13 @@ def reconcile_imported_jobs(
         if "import_source" not in meta_raw and "visa_scraper" not in meta_raw:
             continue
         stats["checked"] += 1
+        apply_url = row["apply_url"] if has_apply_url else _apply_url_from_description(row["description"] or "")
+        if not apply_url:
+            continue
         job = {
             "title": row["title"],
             "company": row["company"],
-            "apply_url": row["apply_url"],
+            "apply_url": apply_url,
             "employer_id": _employer_id_from_meta(meta_raw),
         }
         if is_denied(job, denylist):
@@ -60,7 +75,7 @@ def reconcile_imported_jobs(
             stats["deactivated"] += 1
             continue
 
-        url = row["apply_url"]
+        url = apply_url
         careers = f"{_origin(url)}/"
         if not robots.can_fetch(careers, url, USER_AGENT):
             if robots.host_status(careers) == "closed":
@@ -88,6 +103,15 @@ def _origin(url: str) -> str:
 
     p = urlparse(url)
     return f"{p.scheme}://{p.netloc}"
+
+
+def _apply_url_from_description(description: str) -> str | None:
+    for line in description.splitlines():
+        line = line.strip()
+        if line.startswith(_APPLY_LINE_PREFIX):
+            url = line[len(_APPLY_LINE_PREFIX) :].strip()
+            return url or None
+    return None
 
 
 def _employer_id_from_meta(meta_raw: str) -> str:

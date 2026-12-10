@@ -1,4 +1,4 @@
-"""Import an approved batch JSON into SQLite (never auto-posted)."""
+"""Import an approved batch JSON into SQLite (never auto-posted unless --auto-import)."""
 from __future__ import annotations
 
 import datetime
@@ -10,6 +10,7 @@ from werkzeug.security import generate_password_hash
 
 from scraper.closing_date import parse_closing_date
 from scraper.constants import IMPORT_EMPLOYER_COMPANY, IMPORT_EMPLOYER_EMAIL
+from scraper.db_schema import ensure_apply_url_column, jobs_table_columns
 
 
 def _ensure_import_employer(con: sqlite3.Connection) -> int:
@@ -44,6 +45,19 @@ def _expires_at(job: dict) -> str:
     return (datetime.datetime.utcnow() + datetime.timedelta(days=30)).isoformat()
 
 
+def _find_existing(con: sqlite3.Connection, title: str, company: str, apply_url: str | None, cols: set[str]):
+    if apply_url and "apply_url" in cols:
+        row = con.execute(
+            "SELECT id FROM jobs WHERE apply_url = ?", (apply_url,)
+        ).fetchone()
+        if row:
+            return row
+    return con.execute(
+        "SELECT id FROM jobs WHERE lower(title) = lower(?) AND lower(company) = lower(?)",
+        (title, company),
+    ).fetchone()
+
+
 def import_batch_file(db_path: str, batch_path: str) -> dict:
     with open(batch_path, encoding="utf-8") as f:
         data = json.load(f)
@@ -51,6 +65,13 @@ def import_batch_file(db_path: str, batch_path: str) -> dict:
     jobs = data.get("jobs") or []
     con = sqlite3.connect(db_path)
     con.row_factory = sqlite3.Row
+    if not jobs_table_columns(con):
+        con.close()
+        return {"inserted": 0, "skipped": len(jobs), "error": "jobs table missing"}
+
+    ensure_apply_url_column(con)
+    cols = jobs_table_columns(con)
+    has_apply_url = "apply_url" in cols
     employer_id = _ensure_import_employer(con)
     inserted = 0
     skipped = 0
@@ -61,18 +82,8 @@ def import_batch_file(db_path: str, batch_path: str) -> dict:
         if not title:
             skipped += 1
             continue
-        existing = None
         apply_url = job.get("apply_url")
-        if apply_url:
-            existing = con.execute(
-                "SELECT id FROM jobs WHERE apply_url = ?", (apply_url,)
-            ).fetchone()
-        if not existing:
-            existing = con.execute(
-                "SELECT id FROM jobs WHERE lower(title) = lower(?) AND lower(company) = lower(?)",
-                (title, company),
-            ).fetchone()
-        if existing:
+        if _find_existing(con, title, company, apply_url, cols):
             skipped += 1
             continue
 
@@ -85,41 +96,47 @@ def import_batch_file(db_path: str, batch_path: str) -> dict:
             "employer_id": job.get("employer_id"),
             "close_date": job.get("close_date"),
         }
+        if apply_url and not has_apply_url:
+            meta["apply_url"] = apply_url
         work_type = (job.get("work_type") or "").strip() or None
         work_arrangement = (job.get("work_arrangement") or "").strip() or None
         salary_display = (job.get("salary") or "").strip()
 
+        base_values = {
+            "title": title,
+            "company": company,
+            "location": job.get("location"),
+            "description": job.get("description"),
+            "salary": salary_display,
+            "category": job.get("category", "General"),
+            "is_active": 1,
+            "created_at": datetime.datetime.utcnow().isoformat(),
+            "work_type": work_type,
+            "work_arrangement": work_arrangement,
+            "salary_min": None,
+            "salary_max": None,
+            "salary_currency": "AUD" if salary_display else None,
+            "search_summary": json.dumps(meta)[:500],
+            "selling_points": "[]",
+            "video_url": "",
+            "expires_at": _expires_at(job),
+            "skills": "",
+            "employer_id": employer_id,
+            "company_rating": 0,
+            "is_featured": 0,
+        }
+        if has_apply_url:
+            base_values["apply_url"] = apply_url
+
+        columns = [c for c in base_values if c in cols]
+        if not columns:
+            skipped += 1
+            continue
+        placeholders = ", ".join("?" for _ in columns)
+        col_sql = ", ".join(columns)
         con.execute(
-            """INSERT INTO jobs (
-                title, company, location, description, salary, category, is_active, created_at,
-                work_type, work_arrangement, salary_min, salary_max, salary_currency,
-                search_summary, selling_points, video_url, expires_at, skills, employer_id,
-                company_rating, is_featured, apply_url
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (
-                title,
-                company,
-                job.get("location"),
-                job.get("description"),
-                salary_display,
-                job.get("category", "General"),
-                1,
-                datetime.datetime.utcnow().isoformat(),
-                work_type,
-                work_arrangement,
-                None,
-                None,
-                "AUD" if salary_display else None,
-                json.dumps(meta)[:500],
-                "[]",
-                "",
-                _expires_at(job),
-                "",
-                employer_id,
-                0,
-                0,
-                apply_url,
-            ),
+            f"INSERT INTO jobs ({col_sql}) VALUES ({placeholders})",
+            tuple(base_values[c] for c in columns),
         )
         inserted += 1
 

@@ -50,6 +50,11 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Import an approved batch-YYYYMMDD-import.json into the database",
     )
+    parser.add_argument(
+        "--auto-import",
+        action="store_true",
+        help="After a successful scrape, import the batch JSON into the database (for cron)",
+    )
     args = parser.parse_args(argv)
 
     if args.import_file:
@@ -72,6 +77,12 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Dry run complete — {len(jobs)} jobs")
     print(f"  JSON: {json_path}")
     print(f"  CSV:  {csv_path}")
+    if args.auto_import:
+        if not os.path.isfile(args.db):
+            print(f"Auto-import skipped: database not found at {args.db}")
+        else:
+            result = import_batch_file(args.db, json_path)
+            print(f"Auto-import complete: {result}")
     if meta.get("errors"):
         print("Errors:")
         for err in meta["errors"]:

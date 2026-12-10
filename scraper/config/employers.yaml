@@ -187,9 +187,9 @@ future_employers:
     industry: General
     enabled: false
   - id: example_smartrecruiters
-    notes: Set smartrecruiters_company_id from the public API path
+    notes: Public listing at jobs.smartrecruiters.com/<company> (no api.smartrecruiters.com)
     adapter: smartrecruiters
     smartrecruiters_company_id: ExampleCompany
-    careers_url: https://careers.example.com
+    careers_url: https://jobs.smartrecruiters.com/ExampleCompany
     industry: Technology
     enabled: false

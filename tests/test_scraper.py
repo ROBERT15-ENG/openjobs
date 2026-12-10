@@ -1,4 +1,5 @@
 """Scraper unit tests (no live network)."""
+import json
 import os
 import sqlite3
 import sys
@@ -22,6 +23,9 @@ from scraper.sanitize import sanitize_text, truncate_to_one_sentence
 from scraper.visa_rubric import VisaAssessment, assess_visa_sponsorship
 from scraper.closing_date import closes_too_soon
 from scraper.http_client import PoliteHttpClient
+from scraper.adapters.smartrecruiters import SmartRecruitersAdapter
+from scraper.import_db import import_batch_file
+from scraper.db_schema import jobs_table_columns
 
 
 class VisaRubricTests(unittest.TestCase):
@@ -183,6 +187,121 @@ class ClosingDateTests(unittest.TestCase):
     def test_closes_within_three_days(self):
         soon = (datetime.now(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%dT23:59:59Z")
         self.assertTrue(closes_too_soon("", soon, min_days=3))
+
+
+class SmartRecruitersAdapterTests(unittest.TestCase):
+    _ROBOTS = "User-agent: *\nAllow: /\n"
+    _LISTING = """
+    <html><body>
+    <a href="/AcmeCorp/1234567890">Role</a>
+    </body></html>
+    """
+    _JOB_PAGE = """
+    <html><head>
+    <script type="application/ld+json">
+    {"@type":"JobPosting","title":"Engineer","description":"<p>Visa sponsorship available.</p>",
+     "url":"https://jobs.smartrecruiters.com/AcmeCorp/1234567890",
+     "jobLocation":{"address":{"addressLocality":"Sydney","addressRegion":"NSW","addressCountry":"AU"}}}
+    </script></head></html>
+    """
+
+    def test_public_pages_only_no_api(self):
+        client = PoliteHttpClient()
+        robots = RobotsCache(client)
+        adapter = SmartRecruitersAdapter(client, robots)
+
+        def fake_get(url, **kwargs):
+            if "robots.txt" in url:
+                return mock.Mock(status_code=200, text=self._ROBOTS)
+            if url.endswith("/AcmeCorp/1234567890"):
+                return mock.Mock(status_code=200, text=self._JOB_PAGE)
+            if "api.smartrecruiters.com" in url:
+                raise AssertionError("API host must not be requested")
+            return mock.Mock(status_code=200, text=self._LISTING)
+
+        employer = {
+            "id": "acme",
+            "company": "Acme",
+            "smartrecruiters_company_id": "AcmeCorp",
+            "careers_url": "https://jobs.smartrecruiters.com/AcmeCorp",
+        }
+        with mock.patch.object(client, "get", side_effect=fake_get):
+            jobs = adapter.fetch_jobs(employer, limit=5)
+        self.assertEqual(len(jobs), 1)
+        self.assertIn("visa sponsorship", jobs[0].description.lower())
+        self.assertNotIn("api.smartrecruiters.com", jobs[0].apply_url)
+
+    def test_fail_closed_when_robots_unreadable(self):
+        client = PoliteHttpClient()
+        robots = RobotsCache(client)
+        adapter = SmartRecruitersAdapter(client, robots)
+        with mock.patch.object(client, "get") as mget:
+            mget.return_value = mock.Mock(status_code=503, text="")
+            jobs = adapter.fetch_jobs(
+                {
+                    "company": "Acme",
+                    "smartrecruiters_company_id": "AcmeCorp",
+                    "careers_url": "https://jobs.smartrecruiters.com/AcmeCorp",
+                },
+                limit=3,
+            )
+        self.assertEqual(jobs, [])
+
+
+class MainSchemaImportTests(unittest.TestCase):
+    def _main_jobs_ddl(self) -> str:
+        return """
+        CREATE TABLE users (
+            id INTEGER PRIMARY KEY,
+            name TEXT, email TEXT, password_hash TEXT, role TEXT, created_at TEXT
+        );
+        CREATE TABLE jobs (
+            id INTEGER PRIMARY KEY,
+            title TEXT, company TEXT, location TEXT, description TEXT,
+            salary TEXT, category TEXT, is_active INT, created_at TEXT,
+            work_type TEXT, work_arrangement TEXT,
+            salary_min REAL, salary_max REAL, salary_currency TEXT,
+            search_summary TEXT, selling_points TEXT, video_url TEXT,
+            expires_at TEXT, skills TEXT, employer_id INT,
+            company_rating REAL, is_featured INT
+        );
+        """
+
+    def test_import_adds_apply_url_and_inserts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "jobs.db")
+            con = sqlite3.connect(path)
+            con.executescript(self._main_jobs_ddl())
+            con.commit()
+            con.close()
+
+            batch = os.path.join(tmp, "batch.json")
+            with open(batch, "w", encoding="utf-8") as fh:
+                os_json = {
+                    "jobs": [
+                        {
+                            "title": "Nurse",
+                            "company": "Acme Health",
+                            "location": "Perth, WA, Australia",
+                            "description": "Summary only.\n\nApply on the employer site: https://employer.test/nurse",
+                            "apply_url": "https://employer.test/nurse",
+                            "category": "Healthcare/Nursing",
+                            "visa_sponsorship": True,
+                            "sponsorship_likelihood": 75,
+                        }
+                    ]
+                }
+                json.dump(os_json, fh)
+
+            result = import_batch_file(path, batch)
+            self.assertEqual(result["inserted"], 1)
+
+            con = sqlite3.connect(path)
+            cols = jobs_table_columns(con)
+            self.assertIn("apply_url", cols)
+            row = con.execute("SELECT apply_url FROM jobs WHERE title = 'Nurse'").fetchone()
+            self.assertEqual(row[0], "https://employer.test/nurse")
+            con.close()
 
 
 if __name__ == "__main__":
