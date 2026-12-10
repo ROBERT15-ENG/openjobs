@@ -16,6 +16,9 @@ class RawJob:
     description: str
     apply_url: str
     valid_through: str | None = None
+    work_type: str | None = None
+    work_arrangement: str | None = None
+    salary_text: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -33,4 +36,8 @@ def get_adapter(name: str, client: PoliteHttpClient, robots: RobotsCache) -> Emp
         from scraper.adapters.jsonld_html import JsonLdHtmlAdapter
 
         return JsonLdHtmlAdapter(client, robots)
+    if name == "smartrecruiters":
+        from scraper.adapters.smartrecruiters import SmartRecruitersAdapter
+
+        return SmartRecruitersAdapter(client, robots)
     raise ValueError(f"Unknown adapter: {name}")

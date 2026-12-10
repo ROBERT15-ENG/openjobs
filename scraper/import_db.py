@@ -8,6 +8,7 @@ import sqlite3
 
 from werkzeug.security import generate_password_hash
 
+from scraper.closing_date import parse_closing_date
 from scraper.constants import IMPORT_EMPLOYER_COMPANY, IMPORT_EMPLOYER_EMAIL
 
 
@@ -31,6 +32,16 @@ def _ensure_import_employer(con: sqlite3.Connection) -> int:
         ),
     )
     return int(con.execute("SELECT last_insert_rowid()").fetchone()[0])
+
+
+def _expires_at(job: dict) -> str:
+    close = job.get("close_date")
+    if close:
+        return str(close)
+    parsed = parse_closing_date(job.get("description") or "", close)
+    if parsed:
+        return parsed.isoformat()
+    return (datetime.datetime.utcnow() + datetime.timedelta(days=30)).isoformat()
 
 
 def import_batch_file(db_path: str, batch_path: str) -> dict:
@@ -71,8 +82,13 @@ def import_batch_file(db_path: str, batch_path: str) -> dict:
             "onshore_only": job.get("onshore_only"),
             "sponsorship_quote": job.get("sponsorship_quote"),
             "import_source": "visa_scraper",
+            "employer_id": job.get("employer_id"),
+            "close_date": job.get("close_date"),
         }
-        expires = (datetime.datetime.utcnow() + datetime.timedelta(days=30)).isoformat()
+        work_type = (job.get("work_type") or "").strip() or None
+        work_arrangement = (job.get("work_arrangement") or "").strip() or None
+        salary_display = (job.get("salary") or "").strip()
+
         con.execute(
             """INSERT INTO jobs (
                 title, company, location, description, salary, category, is_active, created_at,
@@ -85,19 +101,19 @@ def import_batch_file(db_path: str, batch_path: str) -> dict:
                 company,
                 job.get("location"),
                 job.get("description"),
-                "",
+                salary_display,
                 job.get("category", "General"),
                 1,
                 datetime.datetime.utcnow().isoformat(),
-                "full_time",
-                "onsite",
+                work_type,
+                work_arrangement,
                 None,
                 None,
-                "AUD",
-                json.dumps(meta)[:300],
+                "AUD" if salary_display else None,
+                json.dumps(meta)[:500],
                 "[]",
                 "",
-                expires,
+                _expires_at(job),
                 "",
                 employer_id,
                 0,

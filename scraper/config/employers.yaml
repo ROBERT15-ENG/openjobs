@@ -1,6 +1,10 @@
 # Employer careers pages only — no job boards or aggregators.
-# adapter: workday | json_ld_html | generic_html
+# adapter: workday | json_ld_html | generic_html | smartrecruiters
+# tos_allows_automation: true | blocked | high_risk — skipped unless permission: written
 # industry: used for per-industry cap (max 20 jobs per run)
+
+defaults:
+  tos_allows_automation: true
 
 employers:
   - id: baptistcare
@@ -36,6 +40,7 @@ employers:
     workday_site: Estia_Health_Careers
     industry: Aged Care
     enabled: true
+    tos_allows_automation: high_risk
 
   - id: flinders
     name: Flinders University
@@ -120,6 +125,7 @@ employers:
     workday_site: UoM_External_Career
     industry: Education/Academic
     enabled: true
+    tos_allows_automation: blocked
 
   - id: uq
     name: University of Queensland
@@ -137,9 +143,18 @@ employers:
     careers_url: https://usyd.wd105.myworkdayjobs.com
     adapter: workday
     workday_tenant: usyd
-    workday_site: USYD_External
+    workday_site: USYD_EXTERNAL_CAREER_SITE
     industry: Education/Academic
     enabled: true
+
+  - id: ramsay
+    name: Ramsay Health Care
+    company: Ramsay Health Care
+    careers_url: https://careers.ramsayhealth.com.au
+    adapter: json_ld_html
+    industry: Healthcare/Nursing
+    enabled: false
+    tos_allows_automation: blocked
 
   - id: western_sydney
     name: Western Sydney University
@@ -170,4 +185,11 @@ future_employers:
   - id: example_kenya
     notes: Kenyan employers — add careers_url and adapter when ready
     industry: General
+    enabled: false
+  - id: example_smartrecruiters
+    notes: Set smartrecruiters_company_id from the public API path
+    adapter: smartrecruiters
+    smartrecruiters_company_id: ExampleCompany
+    careers_url: https://careers.example.com
+    industry: Technology
     enabled: false

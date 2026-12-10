@@ -59,7 +59,8 @@ class WorkdayAdapter:
                     continue
 
                 locations = item.get("locationsText") or item.get("location") or ""
-                description, valid_through = self._fetch_detail(employer, ext_path)
+                work_type = item.get("timeType") or item.get("employmentType")
+                description, valid_through, extra = self._fetch_detail(employer, ext_path)
                 jobs.append(
                     RawJob(
                         title=title,
@@ -68,6 +69,9 @@ class WorkdayAdapter:
                         description=description,
                         apply_url=apply_url,
                         valid_through=valid_through,
+                        work_type=extra.get("work_type") or work_type,
+                        work_arrangement=extra.get("work_arrangement"),
+                        salary_text=extra.get("salary"),
                     )
                 )
 
@@ -77,7 +81,9 @@ class WorkdayAdapter:
 
         return jobs
 
-    def _fetch_detail(self, employer: dict[str, Any], external_path: str) -> tuple[str, str | None]:
+    def _fetch_detail(
+        self, employer: dict[str, Any], external_path: str
+    ) -> tuple[str, str | None, dict[str, str | None]]:
         base = employer["careers_url"].rstrip("/")
         tenant = employer["workday_tenant"]
         site = employer["workday_site"]
@@ -87,17 +93,23 @@ class WorkdayAdapter:
         api = f"{base}/wday/cxs/{tenant}/{site}/{slug}"
         careers = employer["careers_url"]
         if not self.robots.can_fetch(careers, api, USER_AGENT):
-            return "", None
+            return "", None, {}
         try:
             resp = self.client.get(api)
             if resp.status_code != 200:
-                return "", None
+                return "", None, {}
             info = resp.json().get("jobPostingInfo") or {}
             desc = info.get("jobDescription") or ""
             if desc:
                 from bs4 import BeautifulSoup
 
                 desc = BeautifulSoup(desc, "html.parser").get_text("\n", strip=True)
-            return desc, info.get("endDate") or info.get("jobRequisitionEndDate")
+            extra = {
+                "work_type": info.get("timeType") or info.get("workerSubType"),
+                "work_arrangement": None,
+                "salary": None,
+            }
+            end = info.get("endDate") or info.get("jobRequisitionEndDate")
+            return desc, end, extra
         except (json.JSONDecodeError, KeyError):
-            return "", None
+            return "", None, {}
