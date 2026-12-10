@@ -34,6 +34,7 @@ STATIC_PAGES = [
     {'loc': '/jobs',      'priority': '0.9', 'changefreq': 'daily'},
     {'loc': '/companies', 'priority': '0.7', 'changefreq': 'weekly'},
     {'loc': '/salary',    'priority': '0.6', 'changefreq': 'monthly'},
+    {'loc': '/sponsorship-stats', 'priority': '0.75', 'changefreq': 'daily'},
     {'loc': '/login',     'priority': '0.3', 'changefreq': 'monthly'},
     {'loc': '/register',  'priority': '0.3', 'changefreq': 'monthly'},
     {'loc': '/privacy',   'priority': '0.3', 'changefreq': 'yearly'},
