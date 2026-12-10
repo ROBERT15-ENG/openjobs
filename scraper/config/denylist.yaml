@@ -1,0 +1,6 @@
+# Takedown denylist — honoured on every scrape and reconcile run.
+# employer ids match scraper/config/employers.yaml `id` values.
+employers:
+  - unimelb
+  - ramsay
+urls: []
