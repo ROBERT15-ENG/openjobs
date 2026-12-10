@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "api"))
 
 from sponsorship_stats import (  # noqa: E402
+    SPONSORSHIP_STATS_TTL_DEFAULT_SEC,
     build_sponsorship_stats,
     fetch_live_job_rows,
     get_likelihood,
@@ -17,6 +18,7 @@ from sponsorship_stats import (  # noqa: E402
     likelihood_tier,
     parse_australian_state,
     parse_country,
+    sponsorship_stats_cache_note,
 )
 from server import app  # noqa: E402
 
@@ -123,6 +125,12 @@ class SponsorshipStatsLogicTests(unittest.TestCase):
         self.assertEqual(stats["summary"]["high_likelihood_pct"], 0.0)
         self.assertEqual(stats["likelihood_tiers"][-1]["tier"], "unrated")
 
+    def test_default_cache_ttl_is_one_day(self):
+        self.assertEqual(SPONSORSHIP_STATS_TTL_DEFAULT_SEC, 86400)
+        note = sponsorship_stats_cache_note(86400)
+        self.assertIn("24", note)
+        self.assertIn("86400", note)
+
 
 class SponsorshipStatsDbTests(unittest.TestCase):
     def setUp(self):
@@ -188,12 +196,19 @@ class SponsorshipStatsEndpointTests(unittest.TestCase):
             os.remove(self.tmp)
 
     def test_api_stats_sponsorship(self):
+        import server as srv
+
         res = self.client.get("/api/stats/sponsorship")
         self.assertEqual(res.status_code, 200)
         body = res.get_json()
         self.assertIn("generated_at", body)
         self.assertIn("summary", body)
         self.assertGreaterEqual(body["summary"]["total_live_jobs"], 1)
+        self.assertEqual(body["methodology"]["cache_ttl_seconds"], srv._SPONSORSHIP_STATS_TTL_SEC)
+        self.assertEqual(
+            res.headers.get("Cache-Control"),
+            f"public, max-age={srv._SPONSORSHIP_STATS_TTL_SEC}",
+        )
 
 
 if __name__ == "__main__":

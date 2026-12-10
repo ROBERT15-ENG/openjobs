@@ -10,6 +10,30 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+# Default in-memory cache / HTTP max-age for public stats API (24 hours).
+SPONSORSHIP_STATS_TTL_DEFAULT_SEC = 86400
+
+
+def sponsorship_stats_cache_note(ttl_sec: int) -> str:
+    """Human-readable cache refresh note for methodology copy."""
+    if ttl_sec == 86400:
+        return (
+            "Aggregates recompute at most once every 24 hours "
+            "(86400 seconds; in-memory cache; SPONSORSHIP_STATS_TTL to override)."
+        )
+    if ttl_sec >= 86400 and ttl_sec % 86400 == 0:
+        days = ttl_sec // 86400
+        unit = "day" if days == 1 else "days"
+        return (
+            f"Aggregates recompute at most once every {days} {unit} "
+            f"({ttl_sec} seconds; in-memory cache; SPONSORSHIP_STATS_TTL to override)."
+        )
+    return (
+        f"Aggregates recompute at most once every {ttl_sec} seconds "
+        f"(in-memory cache; set SPONSORSHIP_STATS_TTL to override)."
+    )
+
+
 # QA / test listings to exclude from public stats
 _QA_TITLE_PATTERNS = (
     r"test\s*-\s*do\s+not\s+apply",

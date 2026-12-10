@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sponsorship Statistics — OpenJobs Live Data</title>
-  <meta name="description" content="Live employer sponsorship statistics from active OpenJobs listings: likelihood tiers, occupation demand, geography, and top sponsoring employers. Updated from SQLite job data.">
+  <meta name="description" content="Live employer sponsorship statistics from active OpenJobs listings: likelihood tiers, occupation demand, geography, and top employers. Aggregates refresh at most once per 24 hours from SQLite job data.">
   <meta name="robots" content="index, follow">
   <link rel="canonical" href="https://openjobs.com.au/sponsorship-stats">
   <meta property="og:title" content="OpenJobs Live Sponsorship Statistics">
@@ -215,7 +215,7 @@
 <main id="main-content">
   <section class="hero">
     <h1>Live Sponsorship Statistics</h1>
-    <p>Real-time figures computed from active listings on OpenJobs — suitable for blog citations, SEO, and workforce research. No fabricated counts; every number is aggregated from the SQLite jobs table.</p>
+    <p>Figures computed from active listings on OpenJobs — suitable for blog citations, SEO, and workforce research. Aggregates refresh at most once every 24 hours (86400s cache). No fabricated counts; every number is aggregated from the SQLite jobs table.</p>
     <p class="meta-line" id="generatedAt">Loading data…</p>
     <div class="actions">
       <button type="button" class="btn btn-primary" id="copyCitationBtn">Copy citation</button>
@@ -350,6 +350,7 @@
           <li>${data.methodology.scope}</li>
           <li>${data.methodology.likelihood_note}</li>
           <li>Live job filter: ${data.methodology.live_job_filter}</li>
+          <li>Cache / refresh: ${data.methodology.cache_refresh || 'Aggregates refresh at most once per 24 hours.'}</li>
           <li>Category demand score: <code>${formula}</code> (ranked highest first).</li>
           <li>Unrated listings lack clear sponsorship wording; they are counted separately and excluded from tier averages where noted.</li>
           <li>These statistics reflect OpenJobs listings only — not the entire national job market. Sponsorship likelihood is not legal advice or a visa guarantee.</li>
@@ -407,7 +408,10 @@
     .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
     .then(data => {
       latestData = data;
-      generatedAtEl.textContent = 'Generated at ' + data.generated_at + ' (UTC) · JSON: /api/stats/sponsorship';
+      const ttl = data.methodology && data.methodology.cache_ttl_seconds;
+      const ttlNote = ttl ? ' · cache TTL ' + ttl + 's' : '';
+      generatedAtEl.textContent =
+        'Generated at ' + data.generated_at + ' (UTC)' + ttlNote + ' · JSON: /api/stats/sponsorship';
       render(data);
     })
     .catch(err => {
