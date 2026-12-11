@@ -228,8 +228,8 @@
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Title</th><th>Company</th><th>Location</th><th>Salary Range</th><th>Category</th><th>Status</th><th>Actions</th></tr></thead>
-            <tbody id="jobsTable"><tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--text-muted)">Loading...</td></tr></tbody>
+            <thead><tr><th>Title</th><th>Company</th><th>Location</th><th>Salary Range</th><th>Category</th><th>Featured</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody id="jobsTable"><tr><td colspan="8" style="text-align:center;padding:2rem;color:var(--text-muted)">Loading...</td></tr></tbody>
           </table>
         </div>
       </div>
@@ -567,17 +567,24 @@
   function renderJobsTable(jobs) {
     const tbody = document.getElementById('jobsTable');
     if (!jobs.length) {
-      tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:2rem;color:var(--text-muted)">No jobs found</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:2rem;color:var(--text-muted)">No jobs found</td></tr>';
       return;
     }
     tbody.innerHTML = jobs.map(j => {
       const salary = formatSalary(j);
+      const feat = j.featured_active || (j.is_featured && (!j.featured_until || j.featured_until > new Date().toISOString()));
+      const featBadge = feat ? '<span class="badge badge-active">★ Featured</span>' : '—';
+      const until = j.featured_until ? escHtml(String(j.featured_until).slice(0,10)) : '';
       return `<tr>
         <td><div class="title-cell">${escHtml(j.title)}</div></td>
         <td>${escHtml(j.company)}</td>
         <td>${escHtml(j.location)}</td>
         <td style="color:var(--primary);font-weight:600">${salary || 'TBD'}</td>
         <td>${escHtml(j.category || '—')}</td>
+        <td>${featBadge}${until ? '<br><small style="color:var(--text-muted)">until '+until+'</small>' : ''}
+          <br><button class="btn-sm" onclick="toggleFeatured(${j.id}, ${feat ? 0 : 1})">${feat ? 'Unfeature' : 'Feature'}</button>
+          <button class="btn-sm" onclick="setFeaturedUntil(${j.id})">Until…</button>
+        </td>
         <td><span class="badge badge-active">${j.is_active !== 0 ? 'Active' : 'Inactive'}</span></td>
         <td>
           <button class="btn-sm" onclick="window.open('/job.html?id=${j.id}','_blank')">👁 View</button>
@@ -596,6 +603,37 @@
       return matchQ && matchStatus;
     });
     renderJobsTable(filtered);
+  }
+
+  async function toggleFeatured(id, featured) {
+    try {
+      const res = await authFetch('/api/jobs/' + id + '/feature', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ featured: !!featured })
+      });
+      if (res.ok) { showAlert('jobAlert', 'success', 'Featured flag updated.'); loadJobs(); }
+      else showAlert('jobAlert', 'error', 'Could not update featured.');
+    } catch { showAlert('jobAlert', 'error', 'Server error.'); }
+  }
+
+  async function setFeaturedUntil(id) {
+    const days = prompt('Feature for how many days from today? (leave blank to clear end date)', '30');
+    if (days === null) return;
+    let featured_until = null;
+    if (days.trim()) {
+      const d = new Date(); d.setDate(d.getDate() + parseInt(days, 10));
+      featured_until = d.toISOString();
+    }
+    try {
+      const res = await authFetch('/api/jobs/' + id + '/feature', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ featured: true, featured_until, featured_payment_ref: null })
+      });
+      if (res.ok) { showAlert('jobAlert', 'success', 'Featured until updated.'); loadJobs(); }
+      else showAlert('jobAlert', 'error', 'Admin login required for featured_until.');
+    } catch { showAlert('jobAlert', 'error', 'Server error.'); }
   }
 
   async function deleteJob(id) {

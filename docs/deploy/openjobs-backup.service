@@ -1,0 +1,10 @@
+[Unit]
+Description=OpenJobs SQLite backup (online .backup + gzip)
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/openjobs/api.env
+Environment=SQLITE_PATH=/var/lib/openjobs/jobs.db
+Environment=SQLITE_BACKUP_DIR=/var/backups/openjobs
+Environment=SQLITE_BACKUP_RETENTION_DAYS=7
+ExecStart=/opt/openjobs/scripts/backup_sqlite.sh

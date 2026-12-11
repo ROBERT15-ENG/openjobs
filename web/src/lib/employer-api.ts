@@ -1,8 +1,9 @@
 import { flaskFetch } from "./api";
 import type {
-  EmployerApplication,
+  AppNotification,
+  EmployerApplicationsResponse,
   EmployerDashboard,
-  KanbanBoard,
+  KanbanResponse,
 } from "./types";
 
 /** Server-side fetchers for the employer surface. All require the
@@ -24,24 +25,66 @@ export async function getEmployerDashboard(
 
 export async function getEmployerApplications(
   token: string,
-): Promise<EmployerApplication[]> {
-  const res = await flaskFetch("/api/employer/applications", {
+  search?: URLSearchParams,
+): Promise<EmployerApplicationsResponse> {
+  const qs = search?.toString();
+  const path = qs
+    ? `/api/employer/applications?${qs}`
+    : "/api/employer/applications";
+  const res = await flaskFetch(path, {
     headers: authed(token),
   });
   if (!res.ok) throw new Error(`GET /api/employer/applications ${res.status}`);
   const data = await res.json();
-  return data.applications ?? [];
+  return {
+    applications: data.applications ?? [],
+    stage_counts: data.stage_counts ?? {},
+    jobs: data.jobs ?? [],
+    pagination: data.pagination ?? { page: 1, limit: 25, total: 0, pages: 0 },
+    matching_total: data.matching_total ?? 0,
+    screening_questions: data.screening_questions ?? [],
+  };
+}
+
+export async function getEmployerNotifications(
+  token: string,
+): Promise<AppNotification[]> {
+  const res = await flaskFetch("/api/notifications?limit=50", {
+    headers: authed(token),
+  });
+  if (!res.ok) throw new Error(`GET /api/notifications ${res.status}`);
+  const data = await res.json();
+  return data.notifications ?? [];
+}
+
+export async function getNotificationUnreadCount(
+  token: string,
+): Promise<number> {
+  const res = await flaskFetch("/api/notifications/unread-count", {
+    headers: authed(token),
+  });
+  if (!res.ok) return 0;
+  const data = await res.json();
+  return data.unread ?? 0;
 }
 
 export async function getKanban(
   token: string,
   jobId: number,
-): Promise<KanbanBoard | null> {
-  const res = await flaskFetch(`/api/kanban/${jobId}`, {
+  search?: URLSearchParams,
+): Promise<KanbanResponse | null> {
+  const qs = search?.toString();
+  const path = qs ? `/api/kanban/${jobId}?${qs}` : `/api/kanban/${jobId}`;
+  const res = await flaskFetch(path, {
     headers: authed(token),
   });
   if (res.status === 404) return null;
   if (!res.ok) throw new Error(`GET /api/kanban/${jobId} ${res.status}`);
   const data = await res.json();
-  return data.board ?? null;
+  return {
+    board: data.board,
+    stage_counts: data.stage_counts ?? {},
+    has_more: data.has_more ?? {},
+    limit: data.limit ?? 25,
+  };
 }

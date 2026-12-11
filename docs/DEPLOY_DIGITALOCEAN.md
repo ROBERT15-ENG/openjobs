@@ -100,10 +100,13 @@ Next must not expose Flask on the public internet; the browser talks to Next, an
 On the droplet, cron as root or `deploy`:
 
 ```cron
-15 3 * * * SQLITE_PATH=/var/lib/openjobs/jobs.db SQLITE_BACKUP_DIR=/var/backups/openjobs /opt/openjobs/scripts/backup_sqlite.sh >> /var/log/openjobs-backup.log 2>&1
+15 3 * * * SQLITE_PATH=/var/lib/openjobs/jobs.db SQLITE_BACKUP_DIR=/var/backups/openjobs SQLITE_BACKUP_RETENTION_DAYS=7 /opt/openjobs/scripts/backup_sqlite.sh >> /var/log/openjobs-backup.log 2>&1
+30 8 * * * cd /opt/openjobs && .venv/bin/python scripts/send_search_alerts.py >> /var/log/openjobs-alerts.log 2>&1
 ```
 
-The script uses `sqlite3 .backup` (online backup), prunes files older than `SQLITE_BACKUP_RETENTION_DAYS` (default 14), and optionally uploads to DO Spaces when `SPACES_BUCKET` and `s3cmd` are configured.
+Or install `docs/deploy/openjobs-backup.timer` + `openjobs-backup.service` via systemd.
+
+The backup script uses `sqlite3 .backup`, gzip-compresses each file, and keeps **7** daily copies locally (`SQLITE_BACKUP_RETENTION_DAYS`, default 7). No cloud upload.
 
 ## Health check
 

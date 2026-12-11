@@ -46,6 +46,7 @@ SCHEMA = {
         ('dob',                'TEXT'),
         ('nationality',        'TEXT'),
         ('country',            'TEXT'),
+        ('employer_country',   "TEXT DEFAULT 'AU'"),
         ('county',             'TEXT'),
         ('address',            'TEXT'),
         ('visa_status',        'TEXT'),
@@ -60,6 +61,7 @@ SCHEMA = {
         ('salary_min',        'INTEGER'),
         ('salary_max',        'INTEGER'),
         ('salary_currency',   "TEXT DEFAULT 'AUD'"),
+        ('salary_period',     "TEXT DEFAULT 'annual'"),
         ('category',          "TEXT DEFAULT 'General'"),
         ('work_type',         "TEXT DEFAULT 'full_time'"),
         ('work_arrangement',  "TEXT DEFAULT 'remote'"),
@@ -75,6 +77,10 @@ SCHEMA = {
         ('application_count', 'INTEGER NOT NULL DEFAULT 0'),
         ('created_at',        'TEXT DEFAULT CURRENT_TIMESTAMP'),
         ('expires_at',        'TEXT'),
+        ('featured_until',    'TEXT'),
+        ('featured_payment_ref', 'TEXT'),
+        ('visa_sponsorship',  "TEXT DEFAULT 'unknown'"),
+        ('apply_url',         'TEXT'),
     ],
     'applications': [
         ('id',           'INTEGER PRIMARY KEY AUTOINCREMENT'),
@@ -88,6 +94,9 @@ SCHEMA = {
         ('cv_link',      'TEXT'),
         ('ats_score',    'REAL'),
         ('notes',        'TEXT'),
+        ('employer_notes',   'TEXT'),
+        ('employer_rating',  'INTEGER'),
+        ('seen_by_employer_at', 'TEXT'),
     ],
     'saved_jobs': [
         ('id',       'INTEGER PRIMARY KEY AUTOINCREMENT'),
@@ -124,6 +133,22 @@ SCHEMA = {
         ('keywords',   'TEXT'),
         ('location',   'TEXT'),
         ('created_at', 'TEXT DEFAULT CURRENT_TIMESTAMP'),
+    ],
+    'search_alerts': [
+        ('id',                 'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('user_id',            'INTEGER REFERENCES users(id)'),
+        ('email',              'TEXT NOT NULL'),
+        ('keywords',           'TEXT'),
+        ('location',           'TEXT'),
+        ('category',           'TEXT'),
+        ('visa_sponsorship',   'TEXT'),
+        ('frequency',          "TEXT NOT NULL DEFAULT 'weekly'"),
+        ('status',             "TEXT NOT NULL DEFAULT 'pending'"),
+        ('confirm_token',      'TEXT'),
+        ('unsubscribe_token',  'TEXT UNIQUE NOT NULL'),
+        ('confirmed_at',       'TEXT'),
+        ('last_sent_at',       'TEXT'),
+        ('created_at',         'TEXT DEFAULT CURRENT_TIMESTAMP'),
     ],
     'kyc_documents': [
         ('id',          'INTEGER PRIMARY KEY AUTOINCREMENT'),
@@ -163,6 +188,43 @@ SCHEMA = {
         ('model',       'TEXT'),
         ('created_at',  'TEXT DEFAULT CURRENT_TIMESTAMP'),
     ],
+    'notifications': [
+        ('id',              'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('user_id',         'INTEGER NOT NULL REFERENCES users(id)'),
+        ('kind',            "TEXT NOT NULL DEFAULT 'application'"),
+        ('title',           'TEXT NOT NULL'),
+        ('body',            'TEXT'),
+        ('link_url',        'TEXT'),
+        ('application_id',  'INTEGER REFERENCES applications(id)'),
+        ('read_at',         'TEXT'),
+        ('created_at',      'TEXT DEFAULT CURRENT_TIMESTAMP'),
+    ],
+    'job_screening_questions': [
+        ('id',          'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('job_id',      'INTEGER NOT NULL REFERENCES jobs(id)'),
+        ('sort_order',  'INTEGER NOT NULL DEFAULT 0'),
+        ('prompt',      'TEXT NOT NULL'),
+        ('kind',        "TEXT NOT NULL DEFAULT 'yes_no'"),
+        ('choices',     'TEXT'),
+        ('created_at',  'TEXT DEFAULT CURRENT_TIMESTAMP'),
+    ],
+    'application_screening_answers': [
+        ('id',              'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('application_id',  'INTEGER NOT NULL REFERENCES applications(id)'),
+        ('question_id',     'INTEGER NOT NULL REFERENCES job_screening_questions(id)'),
+        ('answer',          'TEXT NOT NULL'),
+        ('created_at',      'TEXT DEFAULT CURRENT_TIMESTAMP'),
+    ],
+    'email_queue': [
+        ('id',              'INTEGER PRIMARY KEY AUTOINCREMENT'),
+        ('application_id',  'INTEGER NOT NULL REFERENCES applications(id)'),
+        ('kind',            'TEXT NOT NULL'),
+        ('payload_json',    'TEXT'),
+        ('status',          "TEXT NOT NULL DEFAULT 'pending'"),
+        ('last_error',      'TEXT'),
+        ('created_at',      'TEXT DEFAULT CURRENT_TIMESTAMP'),
+        ('sent_at',         'TEXT'),
+    ],
 }
 
 # Constraints that cannot be expressed as a column declaration.
@@ -170,13 +232,25 @@ UNIQUE_INDEXES = [
     ('idx_saved_jobs_user_job',    'saved_jobs',    ['user_id', 'job_id']),
     ('idx_kyc_documents_user_type', 'kyc_documents', ['user_id', 'doc_type']),
     ('idx_company_ratings_unique',  'company_ratings', ['company', 'user_id']),
+    ('idx_screening_ans_unique',   'application_screening_answers', ['application_id', 'question_id']),
 ]
 
 INDEXES = [
     ('idx_jobs_active_created', 'jobs',         ['is_active', 'created_at']),
+    ('idx_jobs_visa',           'jobs',         ['visa_sponsorship']),
+    ('idx_search_alerts_status','search_alerts',['status', 'frequency']),
     ('idx_jobs_employer',       'jobs',         ['employer_id']),
+    ('idx_jobs_employer_active', 'jobs',        ['employer_id', 'is_active']),
     ('idx_applications_job',    'applications', ['job_id']),
     ('idx_applications_user',   'applications', ['user_id']),
+    ('idx_applications_job_status', 'applications', ['job_id', 'status']),
+    ('idx_applications_job_applied', 'applications', ['job_id', 'applied_at']),
+    ('idx_applications_applied', 'applications', ['applied_at']),
+    ('idx_notifications_user',  'notifications',  ['user_id', 'read_at']),
+    ('idx_screening_job',       'job_screening_questions', ['job_id']),
+    ('idx_screening_ans_app',   'application_screening_answers', ['application_id']),
+    ('idx_screening_ans_q',     'application_screening_answers', ['question_id', 'answer']),
+    ('idx_email_queue_status',  'email_queue',  ['status', 'created_at']),
 ]
 
 
@@ -204,6 +278,11 @@ def init_db(db_path):
             con.execute(f'CREATE UNIQUE INDEX IF NOT EXISTS {idx} ON {table} ({", ".join(cols)})')
         for idx, table, cols in INDEXES:
             con.execute(f'CREATE INDEX IF NOT EXISTS {idx} ON {table} ({", ".join(cols)})')
+        try:
+            from job_utils import backfill_apply_urls
+            backfill_apply_urls(con)
+        except Exception:
+            pass
         con.commit()
     finally:
         con.close()

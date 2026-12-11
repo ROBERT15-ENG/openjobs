@@ -11,6 +11,8 @@ export default function SettingsForms({ user }: { user: SessionUser }) {
     phone: user.phone ?? "",
     preferred_location: user.preferred_location ?? "",
     company: user.company ?? "",
+    employer_country: user.employer_country ?? user.country ?? "AU",
+    county: user.county ?? "",
   });
   const [calendly, setCalendly] = useState("");
   const [msg, setMsg] = useState<{ kind: "success" | "error"; text: string } | null>(null);
@@ -96,15 +98,47 @@ export default function SettingsForms({ user }: { user: SessionUser }) {
             />
           </div>
           <div className="form-group">
+            <label className="form-label" htmlFor="st-country">
+              Operating country
+            </label>
+            <select
+              id="st-country"
+              className="form-select"
+              value={profile.employer_country}
+              onChange={(e) =>
+                setProfile({ ...profile, employer_country: e.target.value })
+              }
+            >
+              <option value="AU">Australia</option>
+              <option value="KE">Kenya</option>
+            </select>
+          </div>
+          <div className="form-group">
             <label className="form-label" htmlFor="st-phone">
               Phone
             </label>
             <input
               id="st-phone"
               className="form-input"
-              placeholder="+61 400 000 000"
+              placeholder={
+                profile.employer_country === "KE"
+                  ? "+254 7XX XXX XXX"
+                  : "+61 4XX XXX XXX"
+              }
               value={profile.phone}
               onChange={(e) => setProfile({ ...profile, phone: e.target.value })}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="st-county">
+              County (Kenya)
+            </label>
+            <input
+              id="st-county"
+              className="form-input"
+              placeholder="e.g. Nairobi"
+              value={profile.county}
+              onChange={(e) => setProfile({ ...profile, county: e.target.value })}
             />
           </div>
           <div className="form-group">

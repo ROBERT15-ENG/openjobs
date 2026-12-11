@@ -12,7 +12,7 @@ PAYPAL_SECRET = os.environ.get('PAYPAL_SECRET', '')
 
 # Pricing
 PREMIUM_JOB_POSTING_PRICE = 19.99  # USD
-FEATURED_JOB_PRICE = 9.99
+FEATURED_JOB_PRICE = 9.99  # Future: set jobs.featured_payment_ref from Stripe session id
 RESUME_ACCESS_PRICE = 4.99
 
 def is_stripe_configured():

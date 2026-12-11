@@ -3,6 +3,7 @@ import FilterSidebar from "@/components/FilterSidebar";
 import JobCard from "@/components/JobCard";
 import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
+import JobAlertSignup from "@/components/JobAlertSignup";
 import { getJobs, getSavedJobIds } from "@/lib/api";
 import { getSessionUser } from "@/lib/session";
 import type { Job } from "@/lib/types";
@@ -38,6 +39,7 @@ export default async function HomePage({
   const mode = first(sp.mode);
   const category = first(sp.category);
   const salary = first(sp.salary);
+  const visa = first(sp.visa);
   const page = Math.max(1, parseInt(first(sp.page), 10) || 1);
 
   const apiParams = new URLSearchParams({ page: String(page), limit: "20" });
@@ -47,6 +49,7 @@ export default async function HomePage({
   if (mode) apiParams.set("work_arrangement", mode);
   if (category) apiParams.set("category", category);
   if (salary) apiParams.set("min_salary", salary);
+  if (visa === "yes") apiParams.set("visa_sponsorship", "yes");
 
   const user = await getSessionUser();
   const [data, allData, savedIds] = await Promise.all([
@@ -60,7 +63,7 @@ export default async function HomePage({
   const categories = [
     ...new Set(allData.jobs.map((j) => j.category).filter(Boolean)),
   ].sort() as string[];
-  const filtered = Boolean(q || location || type || mode || category || salary);
+  const filtered = Boolean(q || location || type || mode || category || salary || visa);
 
   return (
     <>
@@ -142,8 +145,18 @@ export default async function HomePage({
               ...(mode && { mode }),
               ...(category && { category }),
               ...(salary && { salary }),
+              ...(visa && { visa }),
             }}
           />
+
+          <Suspense fallback={null}>
+            <JobAlertSignup
+              defaultKeywords={q}
+              defaultLocation={location}
+              defaultCategory={category}
+              defaultVisa={visa}
+            />
+          </Suspense>
         </section>
       </div>
     </>
