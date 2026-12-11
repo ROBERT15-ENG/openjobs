@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import AdSlotServer from "@/components/ads/AdSlotServer";
 import SaveButton from "@/components/SaveButton";
 import {
   CalendarIcon,
@@ -154,6 +155,10 @@ export default async function JobPage({ params }: { params: Params }) {
             </div>
           </section>
         )}
+      </div>
+
+      <div className="job-detail-ad-block" aria-label="Advertisement">
+        <AdSlotServer placement="job_detail" />
       </div>
     </article>
   );

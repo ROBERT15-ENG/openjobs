@@ -1,5 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import Link from "next/link";
+import CookieConsentBanner from "@/components/consent/CookieConsentBanner";
+import ConsentModeDefaults from "@/components/consent/ConsentModeDefaults";
 import Header from "@/components/Header";
 import "./globals.css";
 
@@ -35,6 +38,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} ${jetbrains.variable}`}>
       <body>
+        <ConsentModeDefaults />
         <a href="#main" className="skip-link">
           Skip to main content
         </a>
@@ -44,8 +48,15 @@ export default function RootLayout({
           <div className="foot-logo">
             Open<span>Jobs</span>
           </div>
-          © 2026 OpenJobs · AI-powered job search for Australia
+          <nav className="foot-links" aria-label="Footer">
+            <Link href="/privacy">Privacy (draft)</Link>
+            <Link href="/pro">Openjobs Pro</Link>
+          </nav>
+          <p className="foot-copy">
+            © 2026 OpenJobs · AI-powered job search for Australia
+          </p>
         </footer>
+        <CookieConsentBanner />
       </body>
     </html>
   );

@@ -48,3 +48,28 @@ pass-through that attaches the Bearer token from the httpOnly cookie.
 
 Deferred: apply flow (resume upload), user dashboard/kanban, admin surface
 (`/admin` redirects to the legacy Flask page), pipeline drag & drop.
+
+## AdSense and cookies
+
+Google AdSense units load **only in production** when both:
+
+- `NEXT_PUBLIC_SITE_ENV=production` (or `NEXT_PUBLIC_SITE_URL` host is
+  `openjobs.com.au` / `www.openjobs.com.au`), **and**
+- `NEXT_PUBLIC_ADSENSE_CLIENT` and the per-placement slot ids are set.
+
+On staging, development, and localhost, slots show the internal **Openjobs Pro**
+house ad only.
+
+Visitors must accept the cookie banner before the AdSense script runs
+(Google Consent Mode v2 defaults deny ad storage until Accept). A draft privacy
+page lives at `/privacy`.
+
+| Variable | Purpose |
+|----------|---------|
+| `NEXT_PUBLIC_SITE_ENV` | `production` vs `development` / `staging` |
+| `NEXT_PUBLIC_SITE_URL` | Public site URL (host used when env unset) |
+| `NEXT_PUBLIC_ADSENSE_CLIENT` | `ca-pub-…` |
+| `NEXT_PUBLIC_ADSENSE_SLOT_SEARCH` | In-feed slot id |
+| `NEXT_PUBLIC_ADSENSE_SLOT_JOB_DETAIL` | Job detail slot id |
+| `NEXT_PUBLIC_ADSENSE_LAYOUT_KEY` | Optional fluid in-feed layout key |
+| `NEXT_PUBLIC_PRO_WAITLIST_EMAIL` | Waitlist mailto address |
