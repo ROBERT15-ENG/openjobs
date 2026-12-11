@@ -1,8 +1,11 @@
 import Link from "next/link";
 import { getSessionUser } from "@/lib/session";
+import { buildProContext } from "@/lib/pro";
+import ProHeaderChip from "@/components/ProHeaderChip";
 
 export default async function Header() {
   const user = await getSessionUser();
+  const pro = await buildProContext(user);
 
   return (
     <header className="site-header">
@@ -16,11 +19,14 @@ export default async function Header() {
         <nav className="site-nav" aria-label="Main">
           <Link href="/">Find Jobs</Link>
           {user && user.role !== "employer" && <Link href="/saved">Saved</Link>}
+          {user && user.role === "user" && <Link href="/account">Account</Link>}
+          <Link href="/pro">Pro</Link>
           <Link href="/employer">For Employers</Link>
         </nav>
         <div className="header-actions">
           {user ? (
             <>
+              {user.role === "user" && <ProHeaderChip pro={pro} />}
               <span className="user-chip" title={user.email}>
                 {user.name}
               </span>

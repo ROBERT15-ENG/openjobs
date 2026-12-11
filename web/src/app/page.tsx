@@ -5,7 +5,8 @@ import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
 import JobAlertSignup from "@/components/JobAlertSignup";
 import { getJobs, getSavedJobIds } from "@/lib/api";
-import { getSessionUser } from "@/lib/session";
+import { getSessionUser, getToken } from "@/lib/session";
+import { buildProContext } from "@/lib/pro";
 import type { Job } from "@/lib/types";
 
 type SP = Record<string, string | string[] | undefined>;
@@ -51,10 +52,11 @@ export default async function HomePage({
   if (salary) apiParams.set("min_salary", salary);
   if (visa === "yes") apiParams.set("visa_sponsorship", "yes");
 
-  const user = await getSessionUser();
+  const [user, token] = await Promise.all([getSessionUser(), getToken()]);
+  const pro = await buildProContext(user);
   const [data, allData, savedIds] = await Promise.all([
-    getJobs(apiParams),
-    getJobs(new URLSearchParams({ limit: "100" })),
+    getJobs(apiParams, token),
+    getJobs(new URLSearchParams({ limit: "100" }), token),
     user ? getSavedJobIds(user.id) : Promise.resolve([]),
   ]);
   const saved = new Set(savedIds);
@@ -104,7 +106,7 @@ export default async function HomePage({
 
       <div className="main-layout">
         <Suspense fallback={null}>
-          <FilterSidebar categories={categories} />
+          <FilterSidebar categories={categories} proAccess={pro.pro_access} />
         </Suspense>
 
         <section aria-label="Job listings">
@@ -130,6 +132,7 @@ export default async function HomePage({
                   job={job}
                   canSave={Boolean(user)}
                   saved={saved.has(job.id)}
+                  proAccess={pro.pro_access}
                 />
               ))}
             </ul>
@@ -155,6 +158,7 @@ export default async function HomePage({
               defaultLocation={location}
               defaultCategory={category}
               defaultVisa={visa}
+              proAccess={pro.pro_access}
             />
           </Suspense>
         </section>

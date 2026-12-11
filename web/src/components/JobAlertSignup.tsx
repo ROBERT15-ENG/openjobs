@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
@@ -8,11 +9,13 @@ export default function JobAlertSignup({
   defaultLocation = "",
   defaultCategory = "",
   defaultVisa = "",
+  proAccess,
 }: {
   defaultKeywords?: string;
   defaultLocation?: string;
   defaultCategory?: string;
   defaultVisa?: string;
+  proAccess: boolean;
 }) {
   const sp = useSearchParams();
   const [email, setEmail] = useState("");
@@ -31,8 +34,13 @@ export default function JobAlertSignup({
     setMessage(null);
     setError(null);
     setBusy(true);
+    if (visaOnly && !proAccess) {
+      setError("Visa sponsorship alerts require OpenJobs Pro.");
+      setBusy(false);
+      return;
+    }
     try {
-      const res = await fetch("/api/proxy/search-alerts", {
+      const res = await fetch("/api/search-alerts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -94,9 +102,20 @@ export default function JobAlertSignup({
           <input
             type="checkbox"
             checked={visaOnly}
+            disabled={!proAccess}
             onChange={(ev) => setVisaOnly(ev.target.checked)}
           />
-          <span>Visa sponsorship only</span>
+          <span>
+            Visa sponsorship only{" "}
+            {!proAccess && (
+              <>
+                (Pro){" "}
+                <Link href="/pro" className="pro-lock-cta">
+                  Start free 14-day trial
+                </Link>
+              </>
+            )}
+          </span>
         </label>
         <button type="submit" className="btn btn-primary" disabled={busy}>
           {busy ? "Saving…" : "Create alert"}

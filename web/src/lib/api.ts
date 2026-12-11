@@ -7,8 +7,13 @@ export function flaskFetch(path: string, init: RequestInit = {}): Promise<Respon
   return fetch(`${API_BASE}${path}`, { cache: "no-store", ...init });
 }
 
-export async function getJobs(params: URLSearchParams): Promise<JobsResponse> {
-  const res = await flaskFetch(`/api/jobs?${params.toString()}`);
+export async function getJobs(
+  params: URLSearchParams,
+  token?: string | null,
+): Promise<JobsResponse> {
+  const res = await flaskFetch(`/api/jobs?${params.toString()}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
   if (!res.ok) throw new Error(`GET /api/jobs failed: ${res.status}`);
   return res.json();
 }
