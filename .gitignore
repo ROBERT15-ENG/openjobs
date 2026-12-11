@@ -64,3 +64,4 @@ scraper_output/
 
 # Byte-compiled
 *.pyc
+node_modules/
