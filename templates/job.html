@@ -362,6 +362,27 @@
       <div class="detail-item"><div class="detail-label">🕐 Posted</div><div class="detail-value">${timeSince(job.created_at)}</div></div>
       ${job.category ? `<div class="detail-item"><div class="detail-label">🏷 Category</div><div class="detail-value">${escHtml(job.category)}</div></div>` : ''}
     `;
+
+    const ext = (job.apply_url || '').trim();
+    const applyCard = document.querySelector('.apply-card .card');
+    if (ext && applyCard) {
+      applyCard.querySelectorAll('.form-group, .file-drop, textarea, #alertError, #alertSuccess').forEach(function(el) {
+        el.style.display = 'none';
+      });
+      var foot = applyCard.querySelector('p');
+      if (foot) foot.textContent = 'You will apply on the employer’s website. No OpenJobs login required.';
+      const btn = document.getElementById('applyBtn');
+      if (btn) {
+        const link = document.createElement('a');
+        link.className = 'btn-apply';
+        link.id = 'applyBtn';
+        link.href = ext;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer nofollow';
+        link.textContent = 'Apply on company website →';
+        btn.replaceWith(link);
+      }
+    }
   }
 
   function loadRelated(id) {
