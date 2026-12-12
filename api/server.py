@@ -26,6 +26,12 @@ from sitemap_generator import get_sitemap_index, get_sitemap_static, get_sitemap
 import seo_middleware as sem
 
 from email_notifier import send_email, send_welcome_email, send_application_confirm
+from job_utils import (
+    apply_url_from_description,
+    public_job_row,
+    validate_apply_url,
+)
+from feature_flags import IN_APP_APPLY_DISABLED_MESSAGE, enable_in_app_apply
 
 # ── JWT Configuration ───────────────────────────────────────────────────────
 JWT_SECRET = os.environ.get('JWT_SECRET') or os.environ.get('SECRET_KEY')
@@ -70,11 +76,69 @@ OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://localhost:11434')
 
 DB_PATH = os.environ.get('DATABASE_URL', os.path.join(os.path.dirname(__file__), '..', 'jobs.db'))
 
+
+def _in_app_apply_blocked_response():
+    """Return a Flask response when in-app apply / resume flows are disabled (v1)."""
+    if enable_in_app_apply():
+        return None
+    return jsonify({'error': IN_APP_APPLY_DISABLED_MESSAGE}), 403
+
+
+def in_app_apply_required(f):
+    """Run before auth: block seeker apply/resume endpoints when v1 external-only mode is on."""
+
+    @wraps(f)
+    def wrapped(*args, **kwargs):
+        blocked = _in_app_apply_blocked_response()
+        if blocked:
+            return blocked
+        return f(*args, **kwargs)
+
+    return wrapped
+
+
+def _inject_client_flags(html: str) -> str:
+    """Embed seeker feature flags for legacy HTML templates."""
+    flag = 'true' if enable_in_app_apply() else 'false'
+    snippet = (
+        f'<script>window.OPENJOBS_ENABLE_IN_APP_APPLY={flag};</script>'
+    )
+    if '</head>' in html:
+        return html.replace('</head>', snippet + '\n</head>', 1)
+    return snippet + html
+
+
+def _read_template(name: str) -> str:
+    path = os.path.join(TEMPLATES_DIR, name)
+    if not os.path.exists(path):
+        return ''
+    with open(path, encoding='utf-8') as f:
+        return _inject_client_flags(f.read())
+
+
 def get_db():
     if 'db' not in g:
         g.db = sqlite3.connect(DB_PATH)
         g.db.row_factory = sqlite3.Row
     return g.db
+
+
+def _ensure_job_columns():
+    """Idempotent migrations for columns used by public job APIs."""
+    con = sqlite3.connect(DB_PATH)
+    try:
+        info = con.execute("PRAGMA table_info(jobs)").fetchall()
+        names = {row[1] for row in info}
+        if "apply_url" not in names:
+            con.execute("ALTER TABLE jobs ADD COLUMN apply_url TEXT")
+            con.commit()
+    except sqlite3.OperationalError as e:
+        print(f"[db] jobs column migration skipped: {e}")
+    finally:
+        con.close()
+
+
+_ensure_job_columns()
 
 @app.teardown_appcontext
 def close_db(e=None):
@@ -577,6 +641,7 @@ def extract_resume_text(filepath: str) -> str:
         return ''
 
 @app.route('/api/resume/upload', methods=['POST'])
+@in_app_apply_required
 @require_auth
 def upload_resume():
     """Upload a resume PDF/DOC, extract text, parse with Ollama, store in DB.
@@ -716,6 +781,7 @@ def upload_resume():
 
 
 @app.route('/api/resume/parse', methods=['POST'])
+@in_app_apply_required
 def parse_resume_ai():
     """Parse stored resume text with Ollama AI. Call this after upload if desired."""
     auth = request.headers.get('Authorization', '')
@@ -893,9 +959,23 @@ def require_auth(f):
 
 secrets = __import__('secrets')
 
-@app.route('/api/auth/google', methods=['POST'])
-@limiter.limit('10 per minute')
 
+def _fmt_salary(smin, smax, currency='AUD'):
+    if not smin and not smax:
+        return ''
+    def f(n):
+        if not n:
+            return ''
+        n = int(n)
+        return currency + ' ' + str(round(n / 1000)) + 'k'
+    if smin and smax and smin != smax:
+        return f(smin) + ' - ' + f(smax)
+    if smin:
+        return 'From ' + f(smin)
+    return 'Up to ' + f(smax)
+
+
+@app.route('/api/jobs', methods=['GET'])
 def get_jobs():
     db = get_db()
     
@@ -969,7 +1049,8 @@ def get_jobs():
     # Get jobs
     cols = ["id","title","company","location","salary","salary_min","salary_max","salary_currency",
                "description","category","work_type","work_arrangement","skills","created_at",
-               "is_active","expires_at","view_count","is_featured","application_count","company_rating"]
+               "is_active","expires_at","view_count","is_featured","application_count","company_rating",
+               "apply_url"]
     jobs = db.execute(
         f"SELECT {','.join(cols)} FROM jobs WHERE {where_clause} ORDER BY is_featured DESC, created_at DESC LIMIT ? OFFSET ?",
         params + [limit, offset]
@@ -980,7 +1061,7 @@ def get_jobs():
         row = dict(j)
         row['views'] = row.pop('view_count', 0)
         row['salary'] = _fmt_salary(row.get('salary_min'), row.get('salary_max'), row.get('salary_currency', 'AUD'))
-        result.append(row)
+        result.append(public_job_row(row))
 
     return jsonify({
         'jobs': result,
@@ -1001,7 +1082,7 @@ def get_job(job_id):
     job = dict(job)
     if job.get('salary_min') or job.get('salary_max'):
         job['salary'] = _fmt_salary(job.get('salary_min'), job.get('salary_max'), job.get('salary_currency', 'AUD'))
-    return jsonify(job)
+    return jsonify(public_job_row(job))
 
 @app.route('/api/jobs', methods=['POST'])
 @require_auth
@@ -1020,12 +1101,18 @@ def create_job():
     expires_at = data.get('expires_at') or (datetime.datetime.now() + datetime.timedelta(days=30)).isoformat()
     
     employer_id = getattr(request, 'employer_id', None)
+    try:
+        apply_url = validate_apply_url(data.get('apply_url'))
+        if not apply_url:
+            apply_url = apply_url_from_description(data.get('description'))
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     db.execute("""INSERT INTO jobs (
         title, company, location, description, salary, category, is_active, created_at,
         work_type, work_arrangement, salary_min, salary_max, salary_currency,
         search_summary, selling_points, video_url, expires_at, skills, employer_id,
-        company_rating, is_featured
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        company_rating, is_featured, apply_url
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (
             data.get('title'),
             data.get('company'),
@@ -1047,7 +1134,8 @@ def create_job():
             data.get('skills', ''),
             employer_id,
             float(data.get('company_rating', 0) or 0),
-            1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0
+            1 if str(data.get('is_featured', '')).lower() in ('1','true','yes') else 0,
+            apply_url,
         )
     )
     db.commit()
@@ -1097,8 +1185,13 @@ def update_job(job_id):
         return jsonify({'error': 'No update fields provided'}), 400
     ALLOWED = ['title', 'description', 'location', 'salary', 'salary_min', 'salary_max',
                'salary_currency', 'category', 'work_type', 'work_arrangement',
-               'is_active', 'expires_at', 'skills', 'selling_points', 'video_url']
+               'is_active', 'expires_at', 'skills', 'selling_points', 'video_url', 'apply_url']
     updates = {k: v for k, v in data.items() if k in ALLOWED}
+    if 'apply_url' in updates:
+        try:
+            updates['apply_url'] = validate_apply_url(updates['apply_url'])
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
     if not updates:
         return jsonify({'error': 'No valid fields to update'}), 400
     set_clause = ', '.join(f'{k} = ?' for k in updates)
@@ -1226,6 +1319,7 @@ def get_applications():
     return jsonify([dict(a) for a in apps])
 
 @app.route('/api/applications', methods=['POST'])
+@in_app_apply_required
 @require_auth
 def submit_application():
     """Generic application submission — used by job.html.
@@ -1240,16 +1334,27 @@ def submit_application():
 
 # ── ONE-CLICK APPLY ──────────────────────────────────────────────────────────
 @app.route('/api/apply/<int:job_id>', methods=['POST'])
+@in_app_apply_required
 @require_auth
 def quick_apply(job_id):
     db = get_db()
     user = db.execute("SELECT name, email, resume_text, kyc_status, cv_link FROM users WHERE id = ?",
                       (request.user_id,)).fetchone()
-    job = db.execute("SELECT title, company FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    job = db.execute(
+        "SELECT title, company, apply_url FROM jobs WHERE id = ? AND is_active = 1",
+        (job_id,),
+    ).fetchone()
 
     if not user or not job:
         db.close()
         return jsonify({'error': 'Not found'}), 404
+
+    if (job['apply_url'] or '').strip():
+        db.close()
+        return jsonify({
+            'error': 'This job is applied on the employer website',
+            'apply_url': job['apply_url'].strip(),
+        }), 400
 
     # Gate: no duplicate applications
     existing = db.execute("SELECT id FROM applications WHERE job_id = ? AND user_id = ?",
@@ -1660,15 +1765,16 @@ def admin_stats():
 
 @app.route('/ai')
 def ai_page():
-    with open(os.path.join(TEMPLATES_DIR, 'ai.html'), 'r') as f:
-        return f.read()
+    html = _read_template('ai.html')
+    return html if html else jsonify({'error': 'Template not found'}), 404
 
 
 
 
 @app.route('/')
 def index():
-    return open(os.path.join(TEMPLATES_DIR, 'index.html')).read() if os.path.exists(os.path.join(TEMPLATES_DIR, 'index.html')) else jsonify({'msg':'OpenJobs API','endpoints':['/api/jobs','/api/companies','/api/ai/ollama/status']})
+    html = _read_template('index.html')
+    return html if html else jsonify({'msg':'OpenJobs API','endpoints':['/api/jobs','/api/companies','/api/ai/ollama/status']})
 
 @app.route('/robots.txt')
 def robots():
@@ -1728,8 +1834,15 @@ def _serve_job_html(job, canonical, jsonld, bc_jsonld, noindex, status=200):
     except Exception:
         return 'Template not found', 404
     t = Template(html)
-    rendered = t.render(job=job or {}, canonical=canonical,
-                        jsonld=jsonld, bc_jsonld=bc_jsonld, noindex=noindex)
+    rendered = t.render(
+        job=job or {},
+        canonical=canonical,
+        jsonld=jsonld,
+        bc_jsonld=bc_jsonld,
+        noindex=noindex,
+        enable_in_app_apply=enable_in_app_apply(),
+    )
+    rendered = _inject_client_flags(rendered)
     resp = make_response(rendered, status)
     resp.content_type = 'text/html; charset=utf-8'
     return resp
@@ -1760,7 +1873,8 @@ def reset_password_page():
 
 @app.route('/user')
 def user_page():
-    return open(os.path.join(TEMPLATES_DIR, 'user.html')).read() if os.path.exists(os.path.join(TEMPLATES_DIR, 'user.html')) else jsonify({'dashboard':True})
+    html = _read_template('user.html')
+    return html if html else jsonify({'dashboard': True})
 
 @app.route('/employer')
 def employer_page():
@@ -1831,6 +1945,14 @@ def cad_page():
 
 
 # ============ IMPROVEMENTS ADDED ============
+
+@app.route('/api/config', methods=['GET'])
+def public_config():
+    """Public feature flags for HTML shells and clients."""
+    return jsonify({
+        'enable_in_app_apply': enable_in_app_apply(),
+    })
+
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
