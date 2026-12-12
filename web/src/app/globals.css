@@ -618,6 +618,13 @@ button {
   z-index: 2;
 }
 
+.apply-unavailable {
+  font-size: 0.875rem;
+  color: var(--text-muted, #6b6b80);
+  line-height: 1.45;
+  max-width: 22rem;
+}
+
 .btn-apply {
   padding: 0.45rem 1rem;
   border-radius: var(--radius-sm);

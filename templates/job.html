@@ -101,6 +101,7 @@
     .btn-apply { width: 100%; padding: 0.875rem; background: var(--primary); color: #000; border: none; border-radius: 12px; font-size: 1rem; font-weight: 700; cursor: pointer; transition: all 0.2s; font-family: 'Inter', sans-serif; margin-top: 0.5rem; }
     .btn-apply:hover { background: var(--primary-dark); transform: translateY(-1px); box-shadow: 0 6px 24px rgba(0,212,170,0.35); }
     .btn-apply:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .apply-unavailable { display: block; text-align: center; font-size: 0.85rem; color: var(--text-muted); padding: 0.75rem 0.5rem; line-height: 1.4; }
     .alert { padding: 0.875rem 1rem; border-radius: 10px; font-size: 0.875rem; margin-bottom: 1rem; display: none; }
     .alert-error { background: rgba(239,68,68,0.1); border: 1px solid rgba(239,68,68,0.3); color: var(--error); }
     .alert-success { background: rgba(0,212,170,0.1); border: 1px solid rgba(0,212,170,0.3); color: var(--success); }
@@ -275,6 +276,11 @@
 <footer>OpenJobs — AI-Powered Job Matching · ⚡ Built by Alex</footer>
 
 <script>
+  function flagsInAppApply() {
+    return window.OPENJOBS_ENABLE_IN_APP_APPLY === true;
+  }
+  const UNAVAILABLE_APPLY_NOTE = 'Direct employer link unavailable for this listing';
+
   // ── LOAD JOB ──
   const params = new URLSearchParams(window.location.search);
   const jobId = params.get('id') || 1;
@@ -363,24 +369,45 @@
       ${job.category ? `<div class="detail-item"><div class="detail-label">🏷 Category</div><div class="detail-value">${escHtml(job.category)}</div></div>` : ''}
     `;
 
+    configureApplyCard(job);
+  }
+
+  function configureApplyCard(job) {
     const ext = (job.apply_url || '').trim();
     const applyCard = document.querySelector('.apply-card .card');
-    if (ext && applyCard) {
-      applyCard.querySelectorAll('.form-group, .file-drop, textarea, #alertError, #alertSuccess').forEach(function(el) {
-        el.style.display = 'none';
-      });
-      var foot = applyCard.querySelector('p');
-      if (foot) foot.textContent = 'You will apply on the employer’s website. No OpenJobs login required.';
-      const btn = document.getElementById('applyBtn');
+    if (!applyCard) return;
+    const v1ExternalOnly = !flagsInAppApply();
+    const useExternal = v1ExternalOnly || !!ext;
+    if (!useExternal && flagsInAppApply()) {
+      return;
+    }
+    applyCard.querySelectorAll('.form-group, .file-drop, textarea, #alertError, #alertSuccess').forEach(function(el) {
+      el.style.display = 'none';
+    });
+    const titleEl = applyCard.querySelector('.apply-title');
+    if (titleEl) titleEl.textContent = v1ExternalOnly ? 'Apply on employer website' : '🚀 Apply for this Job';
+    var foot = applyCard.querySelector('p');
+    const btn = document.getElementById('applyBtn');
+    if (ext) {
+      if (foot) foot.textContent = 'You will apply on the employer’s website.';
       if (btn) {
         const link = document.createElement('a');
         link.className = 'btn-apply';
         link.id = 'applyBtn';
         link.href = ext;
         link.target = '_blank';
-        link.rel = 'noopener noreferrer nofollow';
+        link.rel = 'noopener noreferrer';
         link.textContent = 'Apply on company website →';
         btn.replaceWith(link);
+      }
+    } else if (v1ExternalOnly) {
+      if (foot) foot.textContent = UNAVAILABLE_APPLY_NOTE;
+      if (btn) {
+        const note = document.createElement('span');
+        note.className = 'apply-unavailable';
+        note.setAttribute('role', 'note');
+        note.textContent = UNAVAILABLE_APPLY_NOTE;
+        btn.replaceWith(note);
       }
     }
   }
@@ -431,6 +458,10 @@
   }
 
   async function submitApplication() {
+    if (!flagsInAppApply()) {
+      showAlert('error', UNAVAILABLE_APPLY_NOTE);
+      return;
+    }
     const name  = document.getElementById('appName').value.trim();
     const email = document.getElementById('appEmail').value.trim();
     const cover = document.getElementById('coverLetter').value.trim();

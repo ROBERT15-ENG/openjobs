@@ -374,6 +374,7 @@
       transition: all 0.2s;
     }
     .job-actions .btn-apply:hover { background: var(--primary-dark); transform: translateY(-1px); }
+    .apply-unavailable { font-size: var(--type-caption); color: var(--color-text-muted); max-width: 11rem; text-align: right; line-height: 1.35; }
 
     /* ── JOB DETAIL MODAL ── */
     .modal-overlay {
@@ -763,6 +764,39 @@
 </footer>
 
 <script>
+  function flagsInAppApply() {
+    return window.OPENJOBS_ENABLE_IN_APP_APPLY === true;
+  }
+  const UNAVAILABLE_APPLY_NOTE = 'Direct employer link unavailable for this listing';
+  function applyUrlFor(job) {
+    const u = (job.apply_url || '').trim();
+    return u || null;
+  }
+  function jobCardApplyHtml(job) {
+    const v1 = !flagsInAppApply();
+    const url = applyUrlFor(job);
+    if (v1 || url) {
+      if (url) {
+        return `<a class="btn-apply" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()">Apply on company website</a>`;
+      }
+      return `<span class="apply-unavailable" role="note" onclick="event.stopPropagation()">${UNAVAILABLE_APPLY_NOTE}</span>`;
+    }
+    return `<button class="btn-apply" onclick="openJob(${job.id}); event.stopPropagation()">Apply</button>`;
+  }
+  function modalApplyControl(job) {
+    const v1 = !flagsInAppApply();
+    const url = applyUrlFor(job);
+    const btn = document.getElementById('modalApplyBtn');
+    if (!btn) return;
+    if (v1 || url) {
+      if (url) {
+        btn.outerHTML = `<a class="btn btn-apply-modal" id="modalApplyBtn" href="${escHtml(url)}" target="_blank" rel="noopener noreferrer">Apply on company website →</a>`;
+      } else {
+        btn.outerHTML = `<span class="apply-unavailable" id="modalApplyBtn" role="note">${UNAVAILABLE_APPLY_NOTE}</span>`;
+      }
+    }
+  }
+
   // ── STATE ──────────────────────────────────────────────────────────
   let currentPage = 1;
   let currentJob = null;
@@ -832,6 +866,9 @@
       const descLen = (job.description || '').length;
       const isEmpty = descLen < 100;
       const matchClass = job.score >= 80 ? 'match-high' : job.score >= 60 ? 'match-mid' : 'match-low';
+      const matchBadge = flagsInAppApply()
+        ? `<div class="match-badge ${matchClass}">${job.score || 70}% match</div>`
+        : '';
       // Skills tags — show up to 4
       const skills = (job.skills || '').split(',').filter(Boolean).slice(0,4);
       const skillsHtml = skills.length
@@ -847,7 +884,7 @@
               <div class="job-title">${escHtml(job.title)}</div>
               <div class="job-company">${escHtml(job.company)} · ${escHtml(job.location)}</div>
             </div>
-            <div class="match-badge ${matchClass}">${job.score || 70}% match</div>
+            ${matchBadge}
           </div>
           <div class="badges">${featuredBadge}${badge}</div>
           ${skillsHtml}
@@ -858,7 +895,7 @@
               <div class="job-meta-item"><svg class="ico" style="color:var(--color-text-muted)"><use href="#ico-clock"/></svg> ${timeAgo}</div>
               ${job.work_type ? `<div class="job-meta-item"><svg class="ico" style="color:var(--color-primary)"><use href="#ico-briefcase"/></svg> ${formatWorkType(job.work_type)}</div>` : ''}
               ${job.work_arrangement ? `<div class="job-meta-item">🏠 ${job.work_arrangement}</div>` : ''}
-              ${job.application_count ? `<div class="job-meta-item"><svg class="ico" style="color:var(--color-text-muted)"><use href="#ico-users"/></svg> ${job.application_count} applied</div>` : ''}
+              ${flagsInAppApply() && job.application_count ? `<div class="job-meta-item"><svg class="ico" style="color:var(--color-text-muted)"><use href="#ico-users"/></svg> ${job.application_count} applied</div>` : ''}
             </div>
             <div style="display:flex;flex-direction:column;align-items:flex-end;gap:2px;">
               ${salary ? `<div class="salary-range-display">💰 ${salary}</div>` : ''}
@@ -868,7 +905,7 @@
         </div>
         <div class="job-actions" onclick="event.stopPropagation()">
           <button class="btn-sm" onclick="saveJobToggle(${job.id}, this, event)">☆</button>
-          <button class="btn-apply" onclick="openJob(${job.id}); event.stopPropagation()">Apply</button>
+          ${jobCardApplyHtml(job)}
         </div>
       </div>`;
     }).join('');
@@ -949,6 +986,7 @@
           document.getElementById('modalSellingSection').style.display = 'none';
         }
         // Switch: hide skeleton, show real content
+        modalApplyControl(job);
         document.getElementById('modalLoading').classList.remove('show');
         content.style.display = '';
       })

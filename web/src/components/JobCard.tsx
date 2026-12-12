@@ -1,6 +1,11 @@
 import Link from "next/link";
 import type { Job } from "@/lib/types";
-import { externalApplyUrl } from "@/lib/apply-url";
+import {
+  externalApplyUrl,
+  jobApplyMode,
+  UNAVAILABLE_APPLY_NOTE,
+} from "@/lib/apply-url";
+import { enableInAppApply } from "@/lib/feature-flags";
 import { formatPublicLocation } from "@/lib/location";
 import {
   WORK_TYPE_BADGE,
@@ -28,6 +33,7 @@ export default function JobCard({
   const workType = workTypeLabel(job.work_type);
   const arrangement = arrangementLabel(job.work_arrangement);
   const publicLocation = formatPublicLocation(job.location);
+  const applyMode = jobApplyMode(job);
   const extApply = externalApplyUrl(job);
 
   return (
@@ -49,18 +55,22 @@ export default function JobCard({
               </p>
             </div>
             <div className="job-actions">
-              {canSave && !extApply && (
+              {canSave && (enableInAppApply() ? applyMode === "in_app" : true) && (
                 <SaveButton jobId={job.id} initialSaved={saved} />
               )}
-              {extApply ? (
+              {applyMode === "external" && extApply ? (
                 <a
                   className="btn-apply"
                   href={extApply}
                   target="_blank"
-                  rel="noopener noreferrer nofollow"
+                  rel="noopener noreferrer"
                 >
                   Apply on company website
                 </a>
+              ) : applyMode === "unavailable" ? (
+                <span className="apply-unavailable" role="note">
+                  {UNAVAILABLE_APPLY_NOTE}
+                </span>
               ) : (
                 <Link className="btn-apply" href={`/jobs/${job.id}`}>
                   Apply
@@ -109,12 +119,14 @@ export default function JobCard({
               <span className="job-meta-item">
                 <ClockIcon /> {timeAgo(job.created_at)}
               </span>
-              <span className="job-meta-item">
-                <UsersIcon />{" "}
-                {job.application_count === 1
-                  ? "1 applied"
-                  : `${job.application_count} applied`}
-              </span>
+              {enableInAppApply() ? (
+                <span className="job-meta-item">
+                  <UsersIcon />{" "}
+                  {job.application_count === 1
+                    ? "1 applied"
+                    : `${job.application_count} applied`}
+                </span>
+              ) : null}
             </div>
             {salary && <span className="job-salary">{salary}</span>}
           </div>

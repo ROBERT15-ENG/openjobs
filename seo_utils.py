@@ -98,6 +98,14 @@ def _parse_job_location_for_schema(location: str | None) -> dict:
     return {"@type": "Place", "address": addr}
 
 
+def _schema_direct_apply(job: dict) -> bool:
+    from feature_flags import enable_in_app_apply
+
+    if not enable_in_app_apply():
+        return False
+    return not bool((job.get("apply_url") or "").strip())
+
+
 def job_posting_schema_dict(job: dict, canonical: str) -> dict:
     """Plain dict for JobPosting JSON-LD (schema.org)."""
     wt = (job.get("work_type") or job.get("job_type") or "full_time").lower()
@@ -122,7 +130,7 @@ def job_posting_schema_dict(job: dict, canonical: str) -> dict:
         },
         "description": (job.get("description") or "")[:5000],
         "url": canonical,
-        "directApply": not bool((job.get("apply_url") or "").strip()),
+        "directApply": _schema_direct_apply(job),
     }
 
     if arrangement == "remote":

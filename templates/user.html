@@ -270,7 +270,7 @@
     </div>
 
     <!-- Recent Applications -->
-    <div class="card">
+    <div class="card" id="overviewRecentApplicationsCard">
       <div class="card-header">
         <div class="card-title">📋 Recent Applications</div>
         <button class="tab" style="padding:0.4rem 0.875rem;font-size:0.8rem;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text-muted)" onclick="switchTab('applications')">View All →</button>
@@ -279,7 +279,7 @@
     </div>
 
     <!-- Recommended Jobs -->
-    <div class="card">
+    <div class="card" id="overviewRecommendationsCard">
       <div class="card-header">
         <div class="card-title">🎯 Jobs For You</div>
         <button class="tab" style="padding:0.4rem 0.875rem;font-size:0.8rem;border:1px solid var(--border);border-radius:8px;background:transparent;color:var(--text-muted)" onclick="switchTab('recommendations')">See All →</button>
@@ -402,11 +402,34 @@
 <footer>OpenJobs Dashboard — ⚡ Built by Alex</footer>
 
 <script>
+  function flagsInAppApply() {
+    return window.OPENJOBS_ENABLE_IN_APP_APPLY === true;
+  }
+  function hideInAppApplySeekerUi() {
+    if (flagsInAppApply()) return;
+    document.querySelectorAll('.tabs .tab').forEach(btn => {
+      const t = (btn.textContent || '').toLowerCase();
+      if (t.includes('application') || t.includes('for you')) btn.remove();
+    });
+    document.getElementById('tab-applications')?.remove();
+    document.getElementById('tab-recommendations')?.remove();
+    document.getElementById('resumeBar')?.closest('.progress-row')?.remove();
+    document.getElementById('overviewRecentApplicationsCard')?.remove();
+    document.getElementById('overviewRecommendationsCard')?.remove();
+    const grid = document.querySelector('#tab-overview .stats-grid');
+    if (grid) {
+      [...grid.querySelectorAll('.stat-card')].slice(0, 3).forEach(c => c.remove());
+    }
+    const banner = document.getElementById('alertBanner');
+    if (banner && banner.textContent.toLowerCase().includes('match rate')) banner.style.display = 'none';
+  }
+
   // ── INIT ──
   let userProfile = { name: 'Tonny Tony', email: 'tonny@email.com', location: 'Nairobi, KE', skills: ['Python', 'JavaScript', 'AI/LangChain'] };
   let dashboardData = null;
 
   document.addEventListener('DOMContentLoaded', () => {
+    hideInAppApplySeekerUi();
     loadDashboard();
     loadUserProfile();
   });

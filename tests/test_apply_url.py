@@ -84,6 +84,18 @@ class BackfillTests(unittest.TestCase):
 
 
 class JsonLdDirectApplyTests(unittest.TestCase):
+    def test_v1_external_only_direct_apply_false(self):
+        os.environ["ENABLE_IN_APP_APPLY"] = "false"
+        job = {
+            "id": 2,
+            "title": "T",
+            "company": "C",
+            "description": "d",
+            "created_at": "2026-01-01",
+        }
+        schema = job_posting_schema_dict(job, "https://openjobs.com.au/jobs/2")
+        self.assertFalse(schema["directApply"])
+
     def test_external_direct_apply_false(self):
         job = {
             "id": 1,

@@ -11,7 +11,12 @@ import {
 } from "@/components/icons";
 import { getJob, getSavedJobIds } from "@/lib/api";
 import { getSessionUser } from "@/lib/session";
-import { externalApplyUrl } from "@/lib/apply-url";
+import {
+  externalApplyUrl,
+  jobApplyMode,
+  UNAVAILABLE_APPLY_NOTE,
+} from "@/lib/apply-url";
+import { enableInAppApply } from "@/lib/feature-flags";
 import { formatPublicLocation } from "@/lib/location";
 import {
   WORK_TYPE_BADGE,
@@ -53,8 +58,9 @@ export default async function JobPage({ params }: { params: Params }) {
   const workType = workTypeLabel(job.work_type);
   const arrangement = arrangementLabel(job.work_arrangement);
   const publicLocation = formatPublicLocation(job.location);
+  const applyMode = jobApplyMode(job);
   const extApply = externalApplyUrl(job);
-  const onSiteApply = !extApply;
+  const inAppApply = enableInAppApply();
 
   return (
     <article className="job-detail">
@@ -95,18 +101,20 @@ export default async function JobPage({ params }: { params: Params }) {
       </div>
 
       <div className="detail-actions">
-        {extApply ? (
+        {applyMode === "external" && extApply ? (
           <a
             className="btn btn-primary btn-lg"
             href={extApply}
             target="_blank"
-            rel="noopener noreferrer nofollow"
+            rel="noopener noreferrer"
           >
             Apply on company website
           </a>
-        ) : user ? (
-          <SaveButton jobId={job.id} initialSaved={saved} />
-        ) : (
+        ) : applyMode === "unavailable" ? (
+          <p className="apply-unavailable" role="note">
+            {UNAVAILABLE_APPLY_NOTE}
+          </p>
+        ) : applyMode === "in_app" && !user ? (
           <>
             <Link className="btn btn-primary btn-lg" href="/login">
               Log in to apply
@@ -115,11 +123,19 @@ export default async function JobPage({ params }: { params: Params }) {
               Log in to save
             </Link>
           </>
+        ) : user ? (
+          <SaveButton jobId={job.id} initialSaved={saved} />
+        ) : (
+          <Link className="btn btn-ghost" href="/login">
+            Log in to save
+          </Link>
         )}
         {salary && <span className="job-salary">{salary}</span>}
       </div>
 
-      {user && onSiteApply && <QuickApplyForm jobId={job.id} />}
+      {inAppApply && applyMode === "in_app" && user ? (
+        <QuickApplyForm jobId={job.id} />
+      ) : null}
 
       <div className="detail-card">
         <div className="detail-meta">
@@ -131,7 +147,7 @@ export default async function JobPage({ params }: { params: Params }) {
           <span className="job-meta-item">
             <ClockIcon size={15} /> Posted {timeAgo(job.created_at)}
           </span>
-          {onSiteApply ? (
+          {inAppApply && applyMode === "in_app" ? (
             <span className="job-meta-item">
               <UsersIcon size={15} />{" "}
               {job.application_count === 0

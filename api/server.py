@@ -31,6 +31,7 @@ from job_utils import (
     public_job_row,
     validate_apply_url,
 )
+from feature_flags import IN_APP_APPLY_DISABLED_MESSAGE, enable_in_app_apply
 
 # ── JWT Configuration ───────────────────────────────────────────────────────
 JWT_SECRET = os.environ.get('JWT_SECRET') or os.environ.get('SECRET_KEY')
@@ -74,6 +75,46 @@ APP_URL = os.environ.get('APP_URL', 'http://localhost:5700')
 OLLAMA_URL = os.environ.get('OLLAMA_URL', 'http://localhost:11434')
 
 DB_PATH = os.environ.get('DATABASE_URL', os.path.join(os.path.dirname(__file__), '..', 'jobs.db'))
+
+
+def _in_app_apply_blocked_response():
+    """Return a Flask response when in-app apply / resume flows are disabled (v1)."""
+    if enable_in_app_apply():
+        return None
+    return jsonify({'error': IN_APP_APPLY_DISABLED_MESSAGE}), 403
+
+
+def in_app_apply_required(f):
+    """Run before auth: block seeker apply/resume endpoints when v1 external-only mode is on."""
+
+    @wraps(f)
+    def wrapped(*args, **kwargs):
+        blocked = _in_app_apply_blocked_response()
+        if blocked:
+            return blocked
+        return f(*args, **kwargs)
+
+    return wrapped
+
+
+def _inject_client_flags(html: str) -> str:
+    """Embed seeker feature flags for legacy HTML templates."""
+    flag = 'true' if enable_in_app_apply() else 'false'
+    snippet = (
+        f'<script>window.OPENJOBS_ENABLE_IN_APP_APPLY={flag};</script>'
+    )
+    if '</head>' in html:
+        return html.replace('</head>', snippet + '\n</head>', 1)
+    return snippet + html
+
+
+def _read_template(name: str) -> str:
+    path = os.path.join(TEMPLATES_DIR, name)
+    if not os.path.exists(path):
+        return ''
+    with open(path, encoding='utf-8') as f:
+        return _inject_client_flags(f.read())
+
 
 def get_db():
     if 'db' not in g:
@@ -600,6 +641,7 @@ def extract_resume_text(filepath: str) -> str:
         return ''
 
 @app.route('/api/resume/upload', methods=['POST'])
+@in_app_apply_required
 @require_auth
 def upload_resume():
     """Upload a resume PDF/DOC, extract text, parse with Ollama, store in DB.
@@ -739,6 +781,7 @@ def upload_resume():
 
 
 @app.route('/api/resume/parse', methods=['POST'])
+@in_app_apply_required
 def parse_resume_ai():
     """Parse stored resume text with Ollama AI. Call this after upload if desired."""
     auth = request.headers.get('Authorization', '')
@@ -1276,6 +1319,7 @@ def get_applications():
     return jsonify([dict(a) for a in apps])
 
 @app.route('/api/applications', methods=['POST'])
+@in_app_apply_required
 @require_auth
 def submit_application():
     """Generic application submission — used by job.html.
@@ -1290,6 +1334,7 @@ def submit_application():
 
 # ── ONE-CLICK APPLY ──────────────────────────────────────────────────────────
 @app.route('/api/apply/<int:job_id>', methods=['POST'])
+@in_app_apply_required
 @require_auth
 def quick_apply(job_id):
     db = get_db()
@@ -1720,15 +1765,16 @@ def admin_stats():
 
 @app.route('/ai')
 def ai_page():
-    with open(os.path.join(TEMPLATES_DIR, 'ai.html'), 'r') as f:
-        return f.read()
+    html = _read_template('ai.html')
+    return html if html else jsonify({'error': 'Template not found'}), 404
 
 
 
 
 @app.route('/')
 def index():
-    return open(os.path.join(TEMPLATES_DIR, 'index.html')).read() if os.path.exists(os.path.join(TEMPLATES_DIR, 'index.html')) else jsonify({'msg':'OpenJobs API','endpoints':['/api/jobs','/api/companies','/api/ai/ollama/status']})
+    html = _read_template('index.html')
+    return html if html else jsonify({'msg':'OpenJobs API','endpoints':['/api/jobs','/api/companies','/api/ai/ollama/status']})
 
 @app.route('/robots.txt')
 def robots():
@@ -1788,8 +1834,15 @@ def _serve_job_html(job, canonical, jsonld, bc_jsonld, noindex, status=200):
     except Exception:
         return 'Template not found', 404
     t = Template(html)
-    rendered = t.render(job=job or {}, canonical=canonical,
-                        jsonld=jsonld, bc_jsonld=bc_jsonld, noindex=noindex)
+    rendered = t.render(
+        job=job or {},
+        canonical=canonical,
+        jsonld=jsonld,
+        bc_jsonld=bc_jsonld,
+        noindex=noindex,
+        enable_in_app_apply=enable_in_app_apply(),
+    )
+    rendered = _inject_client_flags(rendered)
     resp = make_response(rendered, status)
     resp.content_type = 'text/html; charset=utf-8'
     return resp
@@ -1820,7 +1873,8 @@ def reset_password_page():
 
 @app.route('/user')
 def user_page():
-    return open(os.path.join(TEMPLATES_DIR, 'user.html')).read() if os.path.exists(os.path.join(TEMPLATES_DIR, 'user.html')) else jsonify({'dashboard':True})
+    html = _read_template('user.html')
+    return html if html else jsonify({'dashboard': True})
 
 @app.route('/employer')
 def employer_page():
@@ -1891,6 +1945,14 @@ def cad_page():
 
 
 # ============ IMPROVEMENTS ADDED ============
+
+@app.route('/api/config', methods=['GET'])
+def public_config():
+    """Public feature flags for HTML shells and clients."""
+    return jsonify({
+        'enable_in_app_apply': enable_in_app_apply(),
+    })
+
 
 @app.route('/api/health', methods=['GET'])
 def health_check():
