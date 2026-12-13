@@ -68,7 +68,10 @@ class TemplateUiGateTests(unittest.TestCase):
         with open(root, encoding="utf-8") as f:
             html = f.read()
         self.assertIn("configureApplyCard", html)
-        self.assertIn("Direct employer link unavailable for this listing", html)
+        self.assertIn(
+            "No direct employer link for this listing — check the employer",
+            html,
+        )
         self.assertIn("flagsInAppApply", html)
 
     def test_index_hides_match_when_v1(self):

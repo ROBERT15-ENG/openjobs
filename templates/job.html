@@ -273,13 +273,14 @@
   </div>
 </div>
 
-<footer>OpenJobs — AI-Powered Job Matching · ⚡ Built by Alex</footer>
+<footer>OpenJobs — Visa sponsorship jobs across Australia · ⚡ Built by Alex</footer>
 
 <script>
   function flagsInAppApply() {
     return window.OPENJOBS_ENABLE_IN_APP_APPLY === true;
   }
-  const UNAVAILABLE_APPLY_NOTE = 'Direct employer link unavailable for this listing';
+  const UNAVAILABLE_APPLY_NOTE = "No direct employer link for this listing — check the employer's careers page.";
+  const EXTERNAL_APPLY_LABEL = 'Apply on company site ↗';
 
   // ── LOAD JOB ──
   const params = new URLSearchParams(window.location.search);
@@ -397,7 +398,7 @@
         link.href = ext;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
-        link.textContent = 'Apply on company website →';
+        link.textContent = EXTERNAL_APPLY_LABEL;
         btn.replaceWith(link);
       }
     } else if (v1ExternalOnly) {

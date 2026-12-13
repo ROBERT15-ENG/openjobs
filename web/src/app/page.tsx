@@ -7,6 +7,7 @@ import { getJobs, getSavedJobIds } from "@/lib/api";
 import { getSessionUser } from "@/lib/session";
 import type { Job } from "@/lib/types";
 import { mergeCategoryOptions } from "@/lib/job-categories";
+import { heroSubline } from "@/lib/marketing-copy";
 
 type SP = Record<string, string | string[] | undefined>;
 
@@ -72,11 +73,7 @@ export default async function HomePage({
           <br />
           <span className="gradient">Dream Job</span>
         </h1>
-        <p>
-          {stats.total} open roles from {stats.companies}{" "}
-          {stats.companies === 1 ? "company" : "companies"} across Australia.
-          Updated daily. Powered by AI matching.
-        </p>
+        <p>{heroSubline(stats.total, stats.companies)}</p>
         <Suspense fallback={null}>
           <SearchBar />
         </Suspense>

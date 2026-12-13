@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { logoSubtitle } from "@/lib/marketing-copy";
 import { getSessionUser } from "@/lib/session";
 
 export default async function Header() {
@@ -11,7 +12,7 @@ export default async function Header() {
           <div className="logo">
             Open<span>Jobs</span>
           </div>
-          <div className="logo-sub">AI-Powered Career Platform</div>
+          <div className="logo-sub">{logoSubtitle()}</div>
         </Link>
         <nav className="site-nav" aria-label="Main">
           <Link href="/">Find Jobs</Link>

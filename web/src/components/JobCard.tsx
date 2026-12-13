@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { Job } from "@/lib/types";
 import {
   externalApplyUrl,
+  EXTERNAL_APPLY_LABEL,
   jobApplyMode,
   UNAVAILABLE_APPLY_NOTE,
 } from "@/lib/apply-url";
@@ -65,7 +66,7 @@ export default function JobCard({
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  Apply on company website
+                  {EXTERNAL_APPLY_LABEL}
                 </a>
               ) : applyMode === "unavailable" ? (
                 <span className="apply-unavailable" role="note">

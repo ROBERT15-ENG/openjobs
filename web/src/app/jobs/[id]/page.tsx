@@ -13,6 +13,7 @@ import { getJob, getSavedJobIds } from "@/lib/api";
 import { getSessionUser } from "@/lib/session";
 import {
   externalApplyUrl,
+  EXTERNAL_APPLY_LABEL,
   jobApplyMode,
   UNAVAILABLE_APPLY_NOTE,
 } from "@/lib/apply-url";
@@ -108,7 +109,7 @@ export default async function JobPage({ params }: { params: Params }) {
             target="_blank"
             rel="noopener noreferrer"
           >
-            Apply on company website
+            {EXTERNAL_APPLY_LABEL}
           </a>
         ) : applyMode === "unavailable" ? (
           <p className="apply-unavailable" role="note">

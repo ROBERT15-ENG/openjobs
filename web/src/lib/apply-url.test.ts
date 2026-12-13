@@ -50,6 +50,6 @@ describe("apply-url v1 external-only", () => {
   });
 
   it("exposes the unavailable listing copy", () => {
-    expect(UNAVAILABLE_APPLY_NOTE).toMatch(/unavailable/i);
+    expect(UNAVAILABLE_APPLY_NOTE).toMatch(/employer/i);
   });
 });
