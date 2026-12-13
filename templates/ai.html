@@ -255,6 +255,22 @@
     <script>
         const API = 'http://localhost:5700';
         let chatHistory = [];
+
+        function flagsInAppApply() {
+            return window.OPENJOBS_ENABLE_IN_APP_APPLY === true;
+        }
+        function hideResumeMatchingTools() {
+            if (flagsInAppApply()) return;
+            document.querySelectorAll('.tabs .tab').forEach(btn => {
+                const label = (btn.textContent || '').toLowerCase();
+                if (label.includes('resume score') || label.includes('cover letter')) btn.remove();
+            });
+            document.getElementById('resumeTab')?.remove();
+            document.getElementById('coverTab')?.remove();
+            document.getElementById('resumesScored')?.closest('.stat-card')?.remove();
+            document.getElementById('coverLetters')?.closest('.stat-card')?.remove();
+        }
+        document.addEventListener('DOMContentLoaded', hideResumeMatchingTools);
         
         // Check Ollama status
         fetch(API + '/api/ai/ollama/status').then(r=>r.json()).then(d=>{
