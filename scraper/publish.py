@@ -52,6 +52,7 @@ def build_published_job(
         category=category,
         close_date_display=close_display,
         sponsorship_likelihood=assessment.sponsorship_likelihood,
+        onshore_only=assessment.onshore_only,
     )
 
     description = format_public_description(
@@ -63,6 +64,7 @@ def build_published_job(
         close_date_display=close_display,
         sponsorship_likelihood=assessment.sponsorship_likelihood,
         apply_url=apply_url,
+        onshore_only=assessment.onshore_only,
     )
 
     return {

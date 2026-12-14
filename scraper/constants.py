@@ -46,7 +46,7 @@ AFFILIATION_DISCLAIMER = (
 
 DISCLAIMER = (
     "Disclaimer: Openjobs did not write this job ad and is not the employer. "
-    "The sponsorship likelihood is our estimate based only on the wording of the employer's ad. "
+    "The sponsorship label reflects our reading of the employer's ad wording only. "
     "It is not a guarantee of sponsorship, a visa or a job offer. "
     "Visa eligibility is decided by the employer and the Department of Home Affairs "
     "(or the relevant immigration authority). Always confirm details with the employer "

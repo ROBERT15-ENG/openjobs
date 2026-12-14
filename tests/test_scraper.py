@@ -20,12 +20,44 @@ from scraper.location_clean import clean_location
 from scraper.publish import build_published_job
 from scraper.robots import RobotsCache
 from scraper.sanitize import sanitize_text, truncate_to_one_sentence
-from scraper.visa_rubric import VisaAssessment, assess_visa_sponsorship
+from scraper.visa_rubric import (
+    VisaAssessment,
+    assess_visa_sponsorship,
+    format_sponsorship_line,
+    rewrite_sponsorship_likelihood_text,
+    sponsorship_likelihood_label,
+)
 from scraper.closing_date import closes_too_soon
 from scraper.http_client import PoliteHttpClient
 from scraper.adapters.smartrecruiters import SmartRecruitersAdapter
 from scraper.import_db import import_batch_file
 from scraper.db_schema import jobs_table_columns
+
+
+class SponsorshipLabelTests(unittest.TestCase):
+    def test_score_labels(self):
+        self.assertEqual(
+            sponsorship_likelihood_label(75),
+            "Sponsorship offered to eligible candidates",
+        )
+        self.assertEqual(sponsorship_likelihood_label(0), "Employer says no sponsorship")
+
+    def test_onshore_label(self):
+        self.assertEqual(
+            sponsorship_likelihood_label(75, onshore_only=True),
+            "Onshore applicants only",
+        )
+
+    def test_rewrite_legacy_description(self):
+        raw = (
+            "Summary.\n\n"
+            "Sponsorship likelihood: 75/100\n\n"
+            "Our sponsorship likelihood score for this listing is 75/100 based only on that wording."
+        )
+        out = rewrite_sponsorship_likelihood_text(raw)
+        self.assertIn(format_sponsorship_line(75), out)
+        self.assertNotIn("/100", out)
+        self.assertIn("sponsorship label", out.lower())
 
 
 class VisaRubricTests(unittest.TestCase):
@@ -83,7 +115,8 @@ class DescriptionFooterTests(unittest.TestCase):
         self.assertEqual(lines[-1], "Apply on the employer site: https://co.example/job/1")
         self.assertEqual(lines[-2], DISCLAIMER)
         self.assertEqual(lines[-3], AFFILIATION_DISCLAIMER)
-        self.assertIn("Sponsorship likelihood: 75/100", lines)
+        self.assertIn(format_sponsorship_line(75), lines)
+        self.assertNotIn("/100", desc)
 
 
 class PublishTests(unittest.TestCase):

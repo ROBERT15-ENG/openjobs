@@ -5,6 +5,59 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+# Public wording for listings (no numeric scores shown to job seekers).
+ONSHORE_ONLY_LABEL = "Onshore applicants only"
+
+_SPONSORSHIP_LABEL_BY_SCORE: dict[int, str] = {
+    90: "Employer says it sponsors visas",
+    75: "Sponsorship offered to eligible candidates",
+    60: "Employer says sponsorship may be available",
+    40: "Sponsorship only in limited cases",
+    20: "No sponsorship mentioned",
+    0: "Employer says no sponsorship",
+}
+
+_SCORE_LINE_RE = re.compile(
+    r"^Sponsorship likelihood:\s*(\d+)(?:/100|%)?\s*$",
+    re.MULTILINE,
+)
+_SCORE_SUMMARY_RE = re.compile(
+    r"Our sponsorship likelihood score for this listing is (\d+)/100 "
+    r"based only on that wording\.",
+    re.IGNORECASE,
+)
+def sponsorship_likelihood_label(score: int, *, onshore_only: bool = False) -> str:
+    """Map rubric integer to plain-words label (int kept for sorting/filtering only)."""
+    if onshore_only:
+        return ONSHORE_ONLY_LABEL
+    return _SPONSORSHIP_LABEL_BY_SCORE.get(int(score), "No sponsorship mentioned")
+
+
+def format_sponsorship_line(score: int, *, onshore_only: bool = False) -> str:
+    return f"Sponsorship: {sponsorship_likelihood_label(score, onshore_only=onshore_only)}"
+
+
+def rewrite_sponsorship_likelihood_text(
+    text: str,
+    *,
+    onshore_only: bool = False,
+) -> str:
+    """Replace numeric likelihood lines/sentences in stored or legacy description text."""
+
+    def _line_sub(m: re.Match[str]) -> str:
+        return format_sponsorship_line(int(m.group(1)), onshore_only=onshore_only)
+
+    def _summary_sub(m: re.Match[str]) -> str:
+        label = sponsorship_likelihood_label(int(m.group(1)), onshore_only=onshore_only)
+        return (
+            f'OpenJobs assigns this listing the sponsorship label "{label}" '
+            "based only on that wording."
+        )
+
+    out = _SCORE_LINE_RE.sub(_line_sub, text)
+    out = _SCORE_SUMMARY_RE.sub(_summary_sub, out)
+    return out
+
 _EXCLUDE = [
     re.compile(p, re.I)
     for p in [
