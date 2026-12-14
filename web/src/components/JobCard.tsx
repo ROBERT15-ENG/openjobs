@@ -18,6 +18,7 @@ import {
   workTypeLabel,
 } from "@/lib/format";
 import { ClockIcon, MapPinIcon, UsersIcon } from "./icons";
+import { rewriteSponsorshipLikelihoodText } from "@/lib/sponsorship-label";
 import SaveButton from "./SaveButton";
 
 export default function JobCard({
@@ -36,6 +37,9 @@ export default function JobCard({
   const publicLocation = formatPublicLocation(job.location);
   const applyMode = jobApplyMode(job);
   const extApply = externalApplyUrl(job);
+  const summaryText = job.description
+    ? rewriteSponsorshipLikelihoodText(job.description)
+    : "";
 
   return (
     <li>
@@ -108,7 +112,7 @@ export default function JobCard({
             </div>
           )}
 
-          {job.description && <p className="job-summary">{job.description}</p>}
+          {summaryText && <p className="job-summary">{summaryText}</p>}
 
           <div className="job-footer">
             <div className="job-meta">

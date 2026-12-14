@@ -15,8 +15,8 @@ OpenJobs does **not** republish full employer ad text. Each listing stores:
 | Close date | From the employer listing when available |
 | Summary | **2–4 sentences written by OpenJobs** (factual, not copied ad prose) |
 | Key facts | Work type and arrangement **as stated**, salary if stated, ~1 sentence sponsorship quote |
-| Likelihood | `Sponsorship likelihood: N/100` (Robert-approved rubric) |
-| Disclaimers | Affiliation + sponsorship likelihood disclaimers |
+| Sponsorship label | Plain-words line from the Robert-approved rubric (e.g. `Sponsorship: Sponsorship offered to eligible candidates`) — no percentages or `/100` scores |
+| Disclaimers | Affiliation + sponsorship label disclaimers |
 | Apply line | `Apply on the employer site: <URL>` |
 
 Emails, phone numbers, and recruiter/contact names are stripped from all published text. **No employer logos.**

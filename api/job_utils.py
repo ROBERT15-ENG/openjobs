@@ -1,5 +1,8 @@
 """Shared job helpers — external apply URLs and public location display."""
+import json
 import re
+
+from scraper.visa_rubric import rewrite_sponsorship_likelihood_text
 
 _EMPLOYER_APPLY_LINE = re.compile(
     r"^Apply on the employer site:\s*(https?://\S+)\s*$",
@@ -84,9 +87,28 @@ def public_job_location(location: str | None) -> str | None:
     return ", ".join(parts)
 
 
+def _onshore_from_search_summary(raw: str | None) -> bool:
+    if not raw:
+        return False
+    try:
+        meta = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return False
+    return bool(meta.get("onshore_only")) if isinstance(meta, dict) else False
+
+
 def public_job_row(row: dict) -> dict:
     """Public API shape: safe location + normalised apply_url."""
     out = dict(row)
+    if desc := out.get("description"):
+        onshore = _onshore_from_search_summary(out.get("search_summary"))
+        out["description"] = rewrite_sponsorship_likelihood_text(
+            str(desc), onshore_only=onshore
+        )
+    if "search_summary" in out:
+        del out["search_summary"]
+    if "sponsorship_likelihood" in out:
+        del out["sponsorship_likelihood"]
     if "location" in out:
         out["location"] = public_job_location(out.get("location"))
     url = out.get("apply_url")

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from scraper.constants import AFFILIATION_DISCLAIMER, DISCLAIMER
 from scraper.sanitize import sanitize_text
+from scraper.visa_rubric import format_sponsorship_line
 
 
 def format_public_description(
@@ -15,6 +16,7 @@ def format_public_description(
     close_date_display: str | None,
     sponsorship_likelihood: int,
     apply_url: str,
+    onshore_only: bool = False,
 ) -> str:
     facts: list[str] = []
     facts.append(f"Work type: {work_type or 'Not stated in listing'}")
@@ -25,7 +27,9 @@ def format_public_description(
     if close_date_display:
         facts.append(f"Applications close: {close_date_display}")
 
-    likelihood_line = f"Sponsorship likelihood: {sponsorship_likelihood}/100"
+    likelihood_line = format_sponsorship_line(
+        sponsorship_likelihood, onshore_only=onshore_only
+    )
     apply_line = f"Apply on the employer site: {apply_url}"
 
     parts = [
@@ -40,7 +44,9 @@ def format_public_description(
 
 
 # Backwards-compatible alias for tests that pass raw body (deprecated).
-def format_description(body: str, likelihood: int, quote: str, apply_url: str) -> str:
+def format_description(
+    body: str, likelihood: int, quote: str, apply_url: str, *, onshore_only: bool = False
+) -> str:
     return format_public_description(
         summary=(body or "").strip(),
         work_type=None,
@@ -50,4 +56,5 @@ def format_description(body: str, likelihood: int, quote: str, apply_url: str) -
         close_date_display=None,
         sponsorship_likelihood=likelihood,
         apply_url=apply_url,
+        onshore_only=onshore_only,
     )

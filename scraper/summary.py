@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from scraper.sanitize import sanitize_text
+from scraper.visa_rubric import sponsorship_likelihood_label
 
 
 def build_factual_summary(
@@ -12,6 +13,7 @@ def build_factual_summary(
     category: str,
     close_date_display: str | None,
     sponsorship_likelihood: int,
+    onshore_only: bool = False,
 ) -> str:
     """Return 2–4 short sentences for publication."""
     title = sanitize_text(title)
@@ -28,7 +30,8 @@ def build_factual_summary(
             "OpenJobs lists this role because the employer's careers listing includes language "
             "relevant to visa sponsorship or overseas applicants."
         ),
-        f"Our sponsorship likelihood score for this listing is {sponsorship_likelihood}/100 "
+        f'OpenJobs assigns this listing the sponsorship label '
+        f'"{sponsorship_likelihood_label(sponsorship_likelihood, onshore_only=onshore_only)}" '
         "based only on that wording.",
     ]
     if close_date_display:

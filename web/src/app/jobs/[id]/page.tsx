@@ -28,6 +28,7 @@ import {
   timeAgo,
   workTypeLabel,
 } from "@/lib/format";
+import { rewriteSponsorshipLikelihoodText } from "@/lib/sponsorship-label";
 
 type Params = Promise<{ id: string }>;
 
@@ -41,7 +42,7 @@ export async function generateMetadata({
   if (!job) return { title: "Job not found" };
   return {
     title: `${job.title} at ${job.company}`,
-    description: job.description.slice(0, 160),
+    description: rewriteSponsorshipLikelihoodText(job.description).slice(0, 160),
   };
 }
 
@@ -62,6 +63,7 @@ export default async function JobPage({ params }: { params: Params }) {
   const applyMode = jobApplyMode(job);
   const extApply = externalApplyUrl(job);
   const inAppApply = enableInAppApply();
+  const publicDescription = rewriteSponsorshipLikelihoodText(job.description);
 
   return (
     <article className="job-detail">
@@ -172,7 +174,7 @@ export default async function JobPage({ params }: { params: Params }) {
 
         <section className="detail-section">
           <h2>About this role</h2>
-          <div className="job-desc">{job.description}</div>
+          <div className="job-desc">{publicDescription}</div>
         </section>
 
         {skills.length > 0 && (
